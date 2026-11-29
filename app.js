@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const INICIO_PLAN_POR_DEFECTO = '2026-11-30';
 const DIAS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const DIAS_CORTOS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -280,6 +280,8 @@ function sonar() {
   } catch (e) {}
 }
 
+function rango(r) { return r[0] === r[1] ? String(r[0]) : r[0] + '-' + r[1]; }
+
 function mmss(seg) { seg = Math.max(0, Math.round(seg)); return Math.floor(seg / 60) + ':' + String(seg % 60).padStart(2, '0'); }
 
 // ------------------------------------------------------------ datos de la semana (planilla + lo local)
@@ -327,6 +329,7 @@ const rutas = {
 };
 
 function rutaActual() { return (location.hash.replace(/^#\/?/, '').split('?')[0]) || ''; }
+function parametro(nombre) { const q = location.hash.split('?')[1] || ''; const m = q.match(new RegExp('(?:^|&)' + nombre + '=([^&]*)')); return m ? decodeURIComponent(m[1]) : ''; }
 
 function render() {
   limpiarTimers();
@@ -630,7 +633,9 @@ function pantallaEntreno(raiz) {
   for (let i = 0; i < 7; i++) {
     const x = plan(i);
     if (x.iso <= hoy) continue;
-    resto.push(`<div><span>${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.tipo === 'fuerza' ? x.p.titulo : x.p.titulo)}</span><span class="muted">○</span></div>`);
+    resto.push(x.p.tipo === 'fuerza'
+      ? `<div><a href="#/fuerza?ver=${x.p.letra}" style="text-decoration:none;color:inherit;flex:1">${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.titulo)} <span class="muted chico">· ver</span></a><span class="muted">›</span></div>`
+      : `<div><span>${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.titulo)}</span><span class="muted">○</span></div>`);
   }
 
   const destino = p.tipo === 'fuerza' ? '#/fuerza' : p.tipo === 'carrera' ? '#/running' : '#/movilidad';
@@ -709,10 +714,10 @@ function nuevaSesion(letra, minima) {
   return ses;
 }
 
-function subeDeNivel(ejId, ej) {
+function subeDeNivel(ejId, ej, nivelDado) {
   // Si la última vez completó todas las series en el tope del rango en este nivel, propone el siguiente.
   const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
-  const nivel = app.local.sesion.ej[ejId].nivel;
+  const nivel = nivelDado !== undefined ? nivelDado : app.local.sesion.ej[ejId].nivel;
   if (!uv || !uv.reps || nivel >= ej.escalera.length - 1) return false;
   if (!uv.nivel || !uv.nivel.startsWith(ej.escalera[nivel].nivel)) return false;
   const prev = uv.reps.split(/[,\s]+/).map(Number).filter(x => !isNaN(x) && x > 0);
@@ -722,30 +727,55 @@ function subeDeNivel(ejId, ej) {
 function pantallaFuerza(raiz) {
   const p = planDelDia(new Date());
   let ses = app.local.sesion;
-  if (ses && ses.fecha !== hoyIso() && ses.fecha !== ayerIso()) { app.local.sesion = null; guardarLocal(); ses = null; }
+  if (ses && ses.fecha !== hoyIso()) {
+    // Quedó un borrador de otro día: no se continúa solo.
+    const marcadas = Object.values(ses.ej).some(e => (e.hechas || []).some(Boolean) || e.check);
+    if (!marcadas || ses.fecha < ayerIso()) { app.local.sesion = null; guardarLocal(); ses = null; }
+    else {
+      const f = desdeIso(ses.fecha);
+      raiz.innerHTML = `
+        <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
+        <h2>Quedó una sesión sin guardar</h2>
+        <p class="muted">${esc(app.rutina.sesiones[ses.letra].nombre)} del ${esc(fechaLarga(f).toLowerCase())}.</p>
+        <div class="fila"><button class="boton" type="button" id="b-guardar">Guardarla con esa fecha</button></div>
+        <button class="boton claro" type="button" id="b-descartar">Descartarla</button>`;
+      $('#b-guardar').onclick = () => { ses.cuando = 'misma'; guardarFuerza(ses, null); };
+      $('#b-descartar').onclick = () => { app.local.sesion = null; guardarLocal(); render(); };
+      return;
+    }
+  }
 
   if (!ses) {
-    // Vista previa antes de iniciar
-    const letra = p.tipo === 'fuerza' ? p.letra : (app.local.letraElegida || 'A');
-    const minima = esMinimaHoy();
+    // Vista previa antes de iniciar (o de otra sesión de la semana, solo para mirar)
+    const ver = parametro('ver');
+    const soloVer = !!ver && !(p.tipo === 'fuerza' && p.letra === ver);
+    const letra = ver || (p.tipo === 'fuerza' ? p.letra : (app.local.letraElegida || 'A'));
+    const minima = !soloVer && esMinimaHoy();
     const s = app.rutina.sesiones[letra];
     const lista = pasosSesion(letra, minima).filter(x => !x.cierre).map(x => {
       const ej = ejercicioDe(x.ejId);
-      return `<div><span>${esc(x.codigo)} · ${esc(ej.nombre)}</span><span class="muted chico">${esc(Array.isArray(ej.reps) ? ej.reps.join('-') : '')} ${esc(ej.unidad || '')}</span></div>`;
+      if (x.ejId === 'saltos') return `<div><span>${esc(x.codigo)} · Saltos</span><span class="muted chico">${Math.max(1, p.semana) <= 2 ? 'pogo 2 × 5' : 'pogo + salto largo'}</span></div>`;
+      const nivel = nivelGuardado(x.ejId, ej);
+      const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+      const sube = subeDeNivel(x.ejId, ej, nivel);
+      return `<div style="cursor:pointer" data-detalle="${esc(x.ejId)}"><span>${esc(x.codigo)} · ${esc(ej.nombre)}<br><span class="chico muted">Nivel ${nivel + 1} · ${esc(ej.escalera[nivel].nivel)}${uv ? ' · última vez ' + esc(uv.reps) : ''}</span>${sube ? '<br><span class="chico" style="color:var(--verde)">↑ toca subir de nivel</span>' : ''}</span><span class="muted chico">${esc(rango(ej.reps))} ›</span></div>`;
     }).join('');
     const hecho = hechoHoy('Fuerza');
     raiz.innerHTML = `
       <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
       <h1>${esc(s.nombre)}${minima ? ' · mínima' : ''}</h1>
       <p class="muted chico">${esc(s.enfoque)} · ${seriesSemana(Math.max(1, p.semana), 3)} series${minima ? ' · solo bloque A' : ''}</p>
-      ${p.tipo !== 'fuerza' ? `<div class="segmento">${['A', 'B', 'C'].map(l => `<button type="button" data-letra="${l}" class="${l === letra ? 'si' : ''}">Fuerza ${l}</button>`).join('')}</div><p class="chico muted">Hoy no toca fuerza: elige la sesión si igual quieres registrarla.</p>` : ''}
+      ${soloVer ? '<p class="chico muted">Vista previa: solo para mirar, no registra nada. Toca un ejercicio para ver su video y su escalera.</p>' : ''}
+      ${!soloVer && p.tipo !== 'fuerza' ? `<div class="segmento">${['A', 'B', 'C'].map(l => `<button type="button" data-letra="${l}" class="${l === letra ? 'si' : ''}">Fuerza ${l}</button>`).join('')}</div><p class="chico muted">Hoy no toca fuerza: elige la sesión si igual quieres registrarla.</p>` : ''}
       ${hecho ? '<p class="tarjeta">Ya registraste la sesión de hoy ✓</p>' : ''}
       <section class="tarjeta"><div class="lista-linea">${lista}</div></section>
       <p class="chico muted">Calentamiento 5 min: círculos de hombros, muñecas y caderas · 10 sentadillas · 20 s colgado.</p>
-      <div class="fila"><button class="boton" type="button" id="iniciar">Iniciar</button>${minima ? '' : '<button class="boton claro" type="button" id="iniciar-min">Versión mínima</button>'}</div>
+      ${soloVer ? '' : `<div class="fila"><button class="boton" type="button" id="iniciar">Iniciar</button>${minima ? '' : '<button class="boton claro" type="button" id="iniciar-min">Versión mínima</button>'}</div>`}
       <p class="estado-red" id="estado-red"></p>`;
+    raiz.querySelectorAll('[data-detalle]').forEach(el => el.onclick = () => hojaEjercicio(el.dataset.detalle));
     raiz.querySelectorAll('[data-letra]').forEach(b => b.onclick = () => { app.local.letraElegida = b.dataset.letra; guardarLocal(); render(); });
     const iniciar = min => { prepararSonido(); nuevaSesion(letra, min); mantenerPantalla(true); render(); };
+    if (soloVer) return;
     $('#iniciar').onclick = () => iniciar(minima);
     const im = $('#iniciar-min'); if (im) im.onclick = () => iniciar(true);
     return;
@@ -781,7 +811,7 @@ function pantallaFuerza(raiz) {
       cuerpo = `${bloqueVideo(nivel.video, ej.nombre)}
         <span class="etiqueta">${esc(paso.codigo)}</span><h2>${esc(ej.nombre)}</h2>
         <select id="nivel" aria-label="Nivel">${opciones}</select>
-        <p class="muted">${est.series} × ${esc(ej.reps.join('-'))} ${esc(unidad)}${ej.alternativa ? ' · o ' + esc(ej.alternativa.nombre) : ''}</p>
+        <p class="muted">${est.series} × ${esc(rango(ej.reps))} ${esc(unidad)}${ej.alternativa ? ' · o ' + esc(ej.alternativa.nombre) : ''}</p>
         ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}"></label>` : ''}
         <button type="button" class="boton ${est.check ? '' : 'claro'}" id="check">${est.check ? 'Hecho ✓' : 'Marcar hecho'}</button>`;
     } else {
@@ -794,7 +824,7 @@ function pantallaFuerza(raiz) {
         <span class="etiqueta">${esc(paso.codigo)}${paso.par ? ' · superserie con ' + esc(ejercicioDe(paso.par).nombre) : ''}</span>
         <h2>${esc(ej.nombre)}</h2>
         <select id="nivel" aria-label="Nivel">${opciones}</select>
-        <div class="fila entre chico"><span class="muted">${esc(ultima)}</span><span>meta ${esc(ej.reps.join('-'))} ${esc(unidad)}</span></div>
+        <div class="fila entre chico"><span class="muted">${esc(ultima)}</span><span>meta ${esc(rango(ej.reps))} ${esc(unidad)}</span></div>
         ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}" placeholder="anótalos una vez"></label>` : ''}
         ${sube ? `<div class="aviso-nivel"><span>La vez pasada llegaste al tope. Hoy puedes subir de nivel.</span><button class="boton chico" type="button" id="subir">Subir</button></div>` : ''}
         <div>${filas}</div>
@@ -858,6 +888,18 @@ function pantallaFuerza(raiz) {
   });
 }
 
+function hojaEjercicio(ejId) {
+  const ej = ejercicioDe(ejId);
+  const nivel = nivelGuardado(ejId, ej);
+  const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+  abrirHoja(`<span class="etiqueta">${esc(ej.nombre)}</span>
+    ${bloqueVideo(ej.escalera[nivel].video, ej.nombre)}
+    <p>Meta ${esc(rango(ej.reps))} ${esc(ej.unidad || 'reps')}${uv ? ' · última vez ' + esc(uv.reps) + ' (' + esc(uv.nivel) + ')' : ''}</p>
+    <div class="lista-linea">${ej.escalera.map((n, i) => `<div><span${i === nivel ? ' style="font-weight:600"' : ' class="muted"'}>${i + 1} · ${esc(n.nivel)}${i === nivel ? ' · actual' : ''}</span></div>`).join('')}</div>
+    ${ej.nota ? `<p class="chico muted">${esc(ej.nota)}</p>` : ''}
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`, h => activarVideos(h));
+}
+
 function iniciarDescanso(sigue) {
   const total = app.local.descanso || 90;
   let fin = Date.now() + total * 1000;
@@ -908,13 +950,14 @@ function pantallaCierreFuerza(raiz, ses, cabeza) {
 
 function guardarFuerza(ses, min) {
   const fecha = ses.cuando === 'ayer' ? ayerIso() : ses.fecha;
+  if (min === null || min > 150) min = '';
   const pasos = pasosSesion(ses.letra, ses.minima).filter(x => !x.cierre);
   const ejercicios = [];
   pasos.forEach(x => {
     const e = ses.ej[x.ejId], ej = ejercicioDe(x.ejId);
     if (x.ejId === 'saltos') { const n = e.hechas.filter(Boolean).length; if (n) ejercicios.push({ ejercicio: 'Saltos', nivel: e.variante, series: n, reps: '', notas: '' }); return; }
     const nivel = ej.escalera[e.nivel].nivel + (e.kg ? ' · ' + e.kg + ' kg' : '');
-    if (ej.registro === 'check') { if (e.check) ejercicios.push({ ejercicio: ej.nombre, nivel, series: e.series, reps: ej.reps.join('-'), notas: 'check' }); return; }
+    if (ej.registro === 'check') { if (e.check) ejercicios.push({ ejercicio: ej.nombre, nivel, series: e.series, reps: rango(ej.reps), notas: 'check' }); return; }
     const hechas = e.reps.filter((_, i) => e.hechas[i]);
     if (hechas.length) ejercicios.push({ ejercicio: ej.nombre, nivel, series: hechas.length, reps: hechas.join(', '), rir: e.rir });
   });

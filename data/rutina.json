@@ -1,0 +1,391 @@
+{
+  "version": 1,
+  "actualizado": "2026-11-29",
+  "fuente": "Doc 'Rutina de fuerza, cardio y movilidad' (https://claude.ai/artifact/WWMNdT72rc6ZtpCV35ke2B)",
+
+  "reglas": {
+    "series": {
+      "semanas_1_2": 2,
+      "desde_semana_3": 3,
+      "descarga": "mitad, redondeada hacia arriba",
+      "nota": "Los ejercicios con series '2-3' usan 2 en semanas 1-2 y 3 después. Los de 2 series fijas se mantienen en 2."
+    },
+    "reserva_RIR": { "semanas_1_2": 3, "semana_3": "2-3", "desde_semana_4": "1-2" },
+    "subir_nivel": "Si completa todas las series en el tope del rango con buena técnica, la próxima sesión propone el nivel siguiente y vuelve al piso del rango.",
+    "estancamiento": "Un ejercicio principal 2 semanas sin progresar → sugerir semana de descarga.",
+    "descarga": "Cada 6-8 semanas o tras estancamiento: mitad de las series.",
+    "sesion_saltada": "Días fijos (lunes A, miércoles B, viernes C). Si un día cuesta, versión mínima en vez de saltar. No se corre la rotación ni se juntan dos sesiones en un día.",
+    "nivel_inicial": "Todos los ejercicios parten en el nivel 1 de su escalera; se sube con un toque si queda fácil.",
+    "version_minima": "Solo el bloque A en superserie (~12 min).",
+    "dia_corto_20_min": "Solo bloques A y B.",
+    "descanso_s": { "por_defecto": 90, "alternativa": 60 },
+    "tempo": "Bajada de ~3 s y pausa de 1-2 s en la posición más estirada."
+  },
+
+  "calentamiento": {
+    "minutos": 5,
+    "pasos": [
+      "Círculos de hombros, muñecas y caderas",
+      "10 sentadillas sin peso",
+      "20 s de colgado",
+      "Una serie liviana del primer ejercicio"
+    ]
+  },
+
+  "saltos": {
+    "id": "saltos",
+    "nombre": "Saltos",
+    "bloque": "A0",
+    "registro": "check",
+    "indicacion": "Máxima intención y aterrizaje suave. 3-5 min.",
+    "series": 3, "reps": [3, 5],
+    "plan": [
+      { "desde_semana": 1, "variantes": ["pogo"], "series": 2, "reps": [5, 5] },
+      { "desde_semana": 3, "variantes": ["pogo", "salto_largo"] }
+    ],
+    "variantes": {
+      "pogo": { "nombre": "Pogo", "video": "https://www.youtube.com/shorts/ztjByc9Afj4" },
+      "salto_largo": { "nombre": "Salto largo", "video": "https://www.youtube.com/shorts/3tOc_7_O5Po" },
+      "salto_cajon": { "nombre": "Salto al cajón bajo", "video": "https://www.youtube.com/watch?v=qq08W9Byy50" }
+    }
+  },
+
+  "sesiones": {
+    "A": {
+      "nombre": "Fuerza A", "dia": "lunes",
+      "enfoque": "Piernas pesadas + tirón vertical y empuje horizontal",
+      "duracion_min": "55-60",
+      "bloques": [
+        { "id": "A0", "tipo": "saltos", "ejercicios": ["saltos"] },
+        { "id": "A", "tipo": "superserie", "ejercicios": ["dominada_prona", "flexion"] },
+        { "id": "B", "tipo": "superserie", "ejercicios": ["bulgarian", "nordico"] },
+        { "id": "C", "tipo": "circuito", "ejercicios": ["elevacion_piernas", "curl_biceps", "cuello"] }
+      ]
+    },
+    "B": {
+      "nombre": "Fuerza B", "dia": "miércoles",
+      "enfoque": "Hinge + tirón horizontal y empuje vertical",
+      "duracion_min": "55-60",
+      "bloques": [
+        { "id": "A", "tipo": "superserie", "ejercicios": ["remo_anillas", "pike"] },
+        { "id": "B", "tipo": "superserie", "ejercicios": ["rdl", "cosaca"] },
+        { "id": "C", "tipo": "circuito", "ejercicios": ["elevacion_lateral", "dead_hang", "suitcase", "cuello", "pantorrilla_flectada"] }
+      ]
+    },
+    "C": {
+      "nombre": "Fuerza C", "dia": "viernes",
+      "enfoque": "Tren superior + piernas livianas (para llegar fresco a la larga)",
+      "duracion_min": "50",
+      "bloques": [
+        { "id": "A", "tipo": "superserie", "ejercicios": ["chin_up", "fondos"] },
+        { "id": "B", "tipo": "superserie", "ejercicios": ["goblet", "pantorrilla_estirada"] },
+        { "id": "C", "tipo": "circuito", "ejercicios": ["rollout", "triceps", "face_pull"] }
+      ]
+    }
+  },
+
+  "ejercicios": {
+    "dominada_prona": {
+      "nombre": "Dominada prona", "patron": "tirón", "principal": true,
+      "series": 3, "reps": [5, 8], "unidad": "reps",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Retracción escapular colgado", "video": "https://www.youtube.com/shorts/mrM1UaOGM_k" },
+        { "nivel": "Negativas de 5 s", "video": "https://www.youtube.com/shorts/t3bmQdWTbA4" },
+        { "nivel": "Con apoyo de pies en una silla", "video": "https://www.youtube.com/watch?v=GTEJdkJYd8s" },
+        { "nivel": "Completa", "video": "https://www.youtube.com/shorts/l6-aIZTbAR0" },
+        { "nivel": "Con mochila con peso", "video": "https://www.youtube.com/shorts/nJQ47tWJjtA" }
+      ]
+    },
+    "flexion": {
+      "nombre": "Flexión en anillas", "patron": "empuje", "principal": true,
+      "series": 3, "reps": [6, 12], "unidad": "reps",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Inclinada con manos elevadas", "video": "https://www.youtube.com/shorts/0AcEEQ65Sgo" },
+        { "nivel": "En el suelo", "video": "https://www.youtube.com/shorts/RyogUuWb2qE" },
+        { "nivel": "En anillas (pecho bajo las manos)", "video": "https://www.youtube.com/watch?v=7FRwuB1_l7U" },
+        { "nivel": "Anillas con pies elevados", "video": "https://www.youtube.com/shorts/x3XztsyxHp4" },
+        { "nivel": "Con mochila", "video": null }
+      ]
+    },
+    "bulgarian": {
+      "nombre": "Bulgarian split squat", "patron": "sentadilla", "principal": true,
+      "series": 3, "reps": [8, 12], "unidad": "reps por pierna",
+      "registro": "series", "carga": true,
+      "escalera": [
+        { "nivel": "Sin peso", "video": "https://www.youtube.com/watch?v=tHDEMS0fbg0" },
+        { "nivel": "Con mancuernas (sumando hasta 2 × 15 kg)", "video": "https://www.youtube.com/watch?v=tHDEMS0fbg0", "usa_carga": true },
+        { "nivel": "Pie delantero elevado (déficit)", "video": "https://www.youtube.com/watch?v=tHDEMS0fbg0", "usa_carga": true },
+        { "nivel": "Bajada de 4 s", "video": "https://www.youtube.com/watch?v=tHDEMS0fbg0", "usa_carga": true },
+        { "nivel": "Con saco", "video": null, "usa_carga": true }
+      ]
+    },
+    "nordico": {
+      "nombre": "Curl nórdico", "patron": "hinge", "principal": false,
+      "series": 3, "reps": [3, 6], "unidad": "reps",
+      "registro": "series",
+      "nota": "Ancla los talones bajo un sofá o mueble firme, con un cojín bajo las rodillas. Semanas 1-2: solo negativa corta.",
+      "escalera": [
+        { "nivel": "Negativa corta, cayendo sobre las manos", "video": "https://www.youtube.com/shorts/xTk44rDTpAs" },
+        { "nivel": "Negativa completa", "video": "https://www.youtube.com/shorts/xTk44rDTpAs" },
+        { "nivel": "Negativa de 5 s", "video": "https://www.youtube.com/shorts/xTk44rDTpAs" },
+        { "nivel": "Negativa y subida ayudada con las manos", "video": "https://www.youtube.com/watch?v=3-4pKUhkzoQ" },
+        { "nivel": "Completo", "video": "https://www.youtube.com/watch?v=3-4pKUhkzoQ" }
+      ]
+    },
+    "elevacion_piernas": {
+      "nombre": "Elevación de piernas colgado", "patron": "core",
+      "series": 3, "reps": [6, 10], "unidad": "reps",
+      "registro": "check",
+      "escalera": [
+        { "nivel": "Rodillas al pecho", "video": "https://www.youtube.com/shorts/IHOFHNWn0_M" },
+        { "nivel": "Piernas estiradas a 90°", "video": "https://www.youtube.com/shorts/0wSUjj5j1xo" },
+        { "nivel": "Pies a la barra", "video": "https://www.youtube.com/shorts/6A4kcDN0BZs" }
+      ]
+    },
+    "curl_biceps": {
+      "nombre": "Curl de bíceps inclinado", "patron": "accesorio",
+      "series": 2, "reps": [8, 12], "unidad": "reps",
+      "registro": "check", "carga": true,
+      "escalera": [ { "nivel": "Con mancuernas (sube el peso al completar el tope)", "video": "https://www.youtube.com/shorts/rAx_tf13V5k", "usa_carga": true } ]
+    },
+    "cuello": {
+      "nombre": "Cuello: flexión y extensión", "patron": "cuello",
+      "series": 2, "reps": [15, 20], "unidad": "reps cada una",
+      "registro": "check",
+      "nota": "Sube muy de a poco.",
+      "escalera": [
+        { "nivel": "Isométricos con la mano en 4 direcciones, 10-20 s", "video": null },
+        { "nivel": "Flexión y extensión en el borde de la cama, solo con la cabeza", "video": "https://www.youtube.com/shorts/U0sH-DhMIjw", "video_2": "https://www.youtube.com/shorts/iY_6-1KKDxA" },
+        { "nivel": "Toalla con mancuerna de 1-2 kg", "video": "https://www.youtube.com/shorts/U0sH-DhMIjw", "video_2": "https://www.youtube.com/shorts/iY_6-1KKDxA" },
+        { "nivel": "Arnés de cuello", "video": null }
+      ]
+    },
+    "remo_anillas": {
+      "nombre": "Remo en anillas", "patron": "tirón", "principal": true,
+      "series": 3, "reps": [8, 12], "unidad": "reps",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Cuerpo inclinado", "video": "https://www.youtube.com/watch?v=B90sF7dbP04" },
+        { "nivel": "Cuerpo horizontal", "video": "https://www.youtube.com/watch?v=B90sF7dbP04" },
+        { "nivel": "Pies elevados", "video": "https://www.youtube.com/shorts/RX-Hv0xta5Y" },
+        { "nivel": "Pausa de 2 s arriba", "video": "https://www.youtube.com/shorts/RX-Hv0xta5Y" },
+        { "nivel": "A un brazo asistido", "video": null }
+      ]
+    },
+    "pike": {
+      "nombre": "Pike push-up", "patron": "empuje", "principal": true,
+      "series": 3, "reps": [6, 10], "unidad": "reps",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Pies en el suelo", "video": "https://www.youtube.com/shorts/shEnAXgc9y4" },
+        { "nivel": "Pies en una silla", "video": "https://www.youtube.com/shorts/apQiprGB0OQ" },
+        { "nivel": "Pies en silla y manos sobre libros (déficit)", "video": "https://www.youtube.com/watch?v=ukRZxmMYod0" },
+        { "nivel": "Negativas de pino contra la pared", "video": "https://www.youtube.com/shorts/LUBIjbCkmuA" }
+      ]
+    },
+    "rdl": {
+      "nombre": "Peso muerto rumano", "patron": "hinge", "principal": true,
+      "series": 3, "reps": [8, 12], "unidad": "reps",
+      "registro": "series", "carga": true,
+      "escalera": [
+        { "nivel": "Dos mancuernas (hasta 2 × 15 kg)", "video": "https://www.youtube.com/shorts/wqMYwk_-P14", "usa_carga": true },
+        { "nivel": "A una pierna", "video": "https://www.youtube.com/shorts/BaC92Af8VCE", "usa_carga": true },
+        { "nivel": "Con saco", "video": null, "usa_carga": true }
+      ]
+    },
+    "cosaca": {
+      "nombre": "Sentadilla cosaca", "patron": "sentadilla",
+      "series": 3, "reps": [5, 8], "unidad": "reps por lado",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Sosteniéndote de algo", "video": "https://www.youtube.com/shorts/VdN137mr2mM" },
+        { "nivel": "Libre", "video": "https://www.youtube.com/shorts/VdN137mr2mM" },
+        { "nivel": "Con mancuerna al pecho", "video": "https://www.youtube.com/shorts/VdN137mr2mM", "usa_carga": true },
+        { "nivel": "Más peso", "video": "https://www.youtube.com/shorts/VdN137mr2mM", "usa_carga": true }
+      ]
+    },
+    "elevacion_lateral": {
+      "nombre": "Elevación lateral", "patron": "accesorio",
+      "series": "2-3", "reps": [10, 15], "unidad": "reps",
+      "registro": "check", "carga": true,
+      "escalera": [ { "nivel": "Con mancuernas (sube el peso al completar el tope)", "video": "https://www.youtube.com/shorts/eaM8JxEn6Ig", "usa_carga": true } ]
+    },
+    "dead_hang": {
+      "nombre": "Dead hang", "patron": "agarre",
+      "series": "2-3", "reps": [30, 45], "unidad": "s",
+      "registro": "check",
+      "escalera": [ { "nivel": "Colgado", "video": "https://www.youtube.com/shorts/bDSqVe4b9pA" } ]
+    },
+    "suitcase": {
+      "nombre": "Suitcase carry", "patron": "core",
+      "series": "2-3", "reps": [30, 30], "unidad": "m por lado",
+      "registro": "check", "carga": true,
+      "alternativa": { "nombre": "Plancha lateral", "reps": [30, 45], "unidad": "s", "video": "https://www.youtube.com/shorts/cSIWldRoKTo" },
+      "escalera": [
+        { "nivel": "Una mancuerna de 15 kg", "video": "https://www.youtube.com/watch?v=7jfXW_R4mPY", "usa_carga": true },
+        { "nivel": "Más distancia", "video": "https://www.youtube.com/watch?v=7jfXW_R4mPY", "usa_carga": true },
+        { "nivel": "Saco o mancuerna más pesada", "video": null, "usa_carga": true }
+      ]
+    },
+    "pantorrilla_flectada": {
+      "nombre": "Pantorrilla con rodilla flectada (sóleo)", "patron": "pantorrilla",
+      "series": 2, "reps": [12, 15], "unidad": "reps por pierna",
+      "registro": "check",
+      "escalera": [
+        { "nivel": "Dos piernas", "video": "https://www.youtube.com/shorts/bbHmNRcsKyc" },
+        { "nivel": "Una pierna", "video": "https://www.youtube.com/shorts/bbHmNRcsKyc" },
+        { "nivel": "Una pierna con mancuerna sobre el muslo", "video": "https://www.youtube.com/shorts/bbHmNRcsKyc", "usa_carga": true }
+      ]
+    },
+    "chin_up": {
+      "nombre": "Chin-up", "patron": "tirón", "principal": true,
+      "series": 3, "reps": [5, 8], "unidad": "reps",
+      "registro": "series",
+      "nota": "Misma escalera que la dominada, con agarre supino.",
+      "escalera": [
+        { "nivel": "Retracción escapular colgado", "video": "https://www.youtube.com/shorts/mrM1UaOGM_k" },
+        { "nivel": "Negativas de 5 s", "video": "https://www.youtube.com/watch?v=Ve6-GZJmd1M" },
+        { "nivel": "Con apoyo de pies en una silla", "video": "https://www.youtube.com/watch?v=GTEJdkJYd8s" },
+        { "nivel": "Completa", "video": "https://www.youtube.com/shorts/ykPUIEj4-W0" },
+        { "nivel": "Con mochila con peso", "video": null }
+      ]
+    },
+    "fondos": {
+      "nombre": "Fondos en anillas", "patron": "empuje", "principal": true,
+      "series": 3, "reps": [5, 10], "unidad": "reps",
+      "registro": "series",
+      "escalera": [
+        { "nivel": "Soporte en anillas 20-30 s", "video": "https://www.youtube.com/shorts/TyVf6Wf3OeM" },
+        { "nivel": "Negativas de 5 s", "video": "https://www.youtube.com/shorts/TyVf6Wf3OeM" },
+        { "nivel": "Con apoyo de pies", "video": "https://www.youtube.com/shorts/rQieWk4RONk" },
+        { "nivel": "Completos", "video": "https://www.youtube.com/shorts/2GEtFoRl2Ig" },
+        { "nivel": "Con mochila", "video": null }
+      ]
+    },
+    "goblet": {
+      "nombre": "Sentadilla goblet profunda con pausa", "patron": "sentadilla",
+      "series": 2, "reps": [10, 15], "unidad": "reps",
+      "registro": "series", "carga": true,
+      "nota": "Liviana, pausa de 3 s abajo. Solo sube el peso si la profundidad se mantiene.",
+      "escalera": [ { "nivel": "Peso liviano con pausa de 3 s abajo", "video": "https://www.youtube.com/shorts/7-80HiXX1K8", "usa_carga": true } ]
+    },
+    "pantorrilla_estirada": {
+      "nombre": "Pantorrilla a una pierna, pierna estirada", "patron": "pantorrilla",
+      "series": 3, "reps": [10, 15], "unidad": "reps por pierna",
+      "registro": "series",
+      "nota": "Talón bien abajo.",
+      "escalera": [
+        { "nivel": "Dos piernas", "video": "https://www.youtube.com/shorts/hzugds_d2Hk" },
+        { "nivel": "Una pierna", "video": "https://www.youtube.com/shorts/hzugds_d2Hk" },
+        { "nivel": "Una pierna con mancuerna", "video": "https://www.youtube.com/shorts/hzugds_d2Hk", "usa_carga": true }
+      ]
+    },
+    "rollout": {
+      "nombre": "Rollout en anillas", "patron": "core",
+      "series": 3, "reps": [6, 10], "unidad": "reps",
+      "registro": "check",
+      "escalera": [
+        { "nivel": "Anillas altas, de rodillas", "video": "https://www.youtube.com/watch?v=or7xH0BirKw" },
+        { "nivel": "Anillas más bajas", "video": "https://www.youtube.com/watch?v=or7xH0BirKw" },
+        { "nivel": "Anillas casi en el suelo", "video": "https://www.youtube.com/watch?v=or7xH0BirKw" }
+      ]
+    },
+    "triceps": {
+      "nombre": "Extensión de tríceps sobre la cabeza", "patron": "accesorio",
+      "series": 2, "reps": [10, 12], "unidad": "reps",
+      "registro": "check", "carga": true,
+      "escalera": [ { "nivel": "De pie, con mancuerna", "video": "https://www.youtube.com/shorts/jgeabBxnSVc", "usa_carga": true } ]
+    },
+    "face_pull": {
+      "nombre": "Face pull en anillas", "patron": "tirón",
+      "series": 2, "reps": [12, 15], "unidad": "reps",
+      "registro": "check",
+      "escalera": [
+        { "nivel": "Cuerpo casi vertical", "video": "https://www.youtube.com/shorts/etTFO23XeC0" },
+        { "nivel": "Más inclinado", "video": "https://www.youtube.com/shorts/etTFO23XeC0" },
+        { "nivel": "Pausa de 2 s atrás", "video": "https://www.youtube.com/shorts/etTFO23XeC0" }
+      ]
+    }
+  },
+
+  "movilidad": {
+    "post_sesion": {
+      "minutos": 5,
+      "nota": "Días apretados se salta y esas zonas se suman al bloque del día.",
+      "pasos": [
+        { "zona": "muñecas", "nombre": "Muñecas: balanceo en cuadrupedia, palmas y dorso", "min": 1, "video": "https://www.youtube.com/shorts/h6MsWnjewlU" },
+        { "zona": "toracica", "nombre": "Torácica: open book de lado", "min": 2, "por_lado": true, "video": "https://www.youtube.com/watch?v=YMswmjk7Qj4" }
+      ]
+    },
+    "estira_y_activa": [
+      "60-90 s pasivo",
+      "2-3 contracciones de 5-10 s empujando en la posición final",
+      "1-2 intentos de sostener o levantar sin ayuda en el extremo"
+    ],
+    "meta_diaria_min": 5,
+    "meta_semanal_por_zona_min": 10,
+    "zonas_por_dia": {
+      "lunes":     { "zona": "hombros", "nombre": "Hombros: colgado con extensión + dorsal sobre la cabeza", "cierre": "Boca abajo, brazos estirados al frente: despegarlos del suelo", "video": "https://www.youtube.com/watch?v=r8yK_KLON_4" },
+      "martes":    { "zona": "flexor_cadera", "nombre": "Flexor de cadera y cuádriceps: couch stretch", "cierre": "Despegar la rodilla de atrás unos cm", "video": "https://www.youtube.com/watch?v=WKo4APrwfXQ" },
+      "miercoles": { "zona": "aductores", "nombre": "Pancake (aductores)", "cierre": "Elevaciones de piernas sentado, abiertas", "video": "https://www.youtube.com/shorts/4xh6YqrJ0T4" },
+      "jueves":    { "zona": "tobillo", "nombre": "Tobillo y pantorrilla: rodilla a la pared", "cierre": "Sostener la rodilla adelante sin apoyar las manos", "video": "https://www.youtube.com/shorts/YCKhLjR6ZPw" },
+      "viernes":   { "zona": "toracica", "nombre": "Torácica: open book", "cierre": "Mantener el brazo arriba sin apoyarlo", "video": "https://www.youtube.com/watch?v=YMswmjk7Qj4" },
+      "sabado":    { "zona": "isquios_cadera", "nombre": "Pinza (isquios) + 90/90 o paloma, después de la larga", "cierre": "Elevar piernas estiradas sentado; en 90/90, levantar la rodilla de atrás", "video": "https://www.youtube.com/watch?v=t712vGyR0TM", "video_2": "https://www.youtube.com/shorts/QdXtRfmBAKc" },
+      "domingo":   { "zona": "yin", "nombre": "Yin yoga + movilidad activa", "cierre": null, "video": null }
+    },
+    "domingo": {
+      "yin": {
+        "alterna": ["A", "B"],
+        "A": { "nombre": "Yin Yoga Sequence for Runners (tren inferior)", "min": 30, "video": "https://www.youtube.com/watch?v=vJ47wtb7cU0", "alternativa_es": { "nombre": "Abre tus Caderas y Piernas", "min": 30, "video": "https://www.youtube.com/watch?v=i-zDKZSoKlQ" } },
+        "B": { "nombre": "45 Min Yin Yoga Full Body (cuerpo completo)", "min": 45, "video": "https://www.youtube.com/watch?v=Od6kPSlKoMg" }
+      },
+      "movilidad_activa": {
+        "min": 10,
+        "ejercicios": [
+          { "nombre": "Elevaciones de piernas sentado, juntas y abiertas", "dosis": "2-3 × 8-10", "video": "https://www.youtube.com/shorts/FlKBO58f81M" },
+          { "nombre": "Jefferson curl liviano (2-5 kg)", "dosis": "2 × 8 lento", "video": "https://www.youtube.com/shorts/1m7DIBpm4wo" },
+          { "nombre": "Contracciones al final del 90/90", "dosis": "empujar 10 s + levantar 10 s, 3 por lado", "video": "https://www.youtube.com/watch?v=f_7qIPxw6nE" }
+        ]
+      },
+      "minima": "5 min en las 2 zonas más atrasadas de la semana"
+    },
+    "pruebas_cada_4_semanas": [
+      { "id": "pies", "nombre": "Tocar los pies", "niveles": ["Media canilla", "Tobillos", "Yemas al suelo", "Nudillos al suelo", "Palmas planas"] },
+      { "id": "tobillo_der", "nombre": "Tobillo derecho (pie-pared)", "niveles": ["Menos de 2 dedos", "2-3 dedos", "Un puño", "Más de un puño"] },
+      { "id": "tobillo_izq", "nombre": "Tobillo izquierdo (pie-pared)", "niveles": ["Menos de 2 dedos", "2-3 dedos", "Un puño", "Más de un puño"] },
+      { "id": "hombros", "nombre": "Hombros contra la pared", "niveles": ["No llegan", "A un palmo", "Pulgares tocan", "Tocan sin despegar la zona lumbar"] },
+      { "id": "pancake", "nombre": "Pancake", "niveles": ["Manos al suelo con espalda recta", "Codos al suelo", "Frente cerca del suelo", "Pecho al suelo"] }
+    ]
+  },
+
+  "running": {
+    "esfuerzo_1_10": {
+      "1-2": "Muy suave",
+      "3-4": "Suave, frases largas (carreras suaves)",
+      "5-6": "Moderado, frases cortas (la larga hasta 6)",
+      "7": "Exigente",
+      "8": "Muy duro (intervalos 7-8)",
+      "9": "Casi máximo",
+      "10": "Máximo"
+    },
+    "esfuerzo_plan": {
+      "Suave":      { "valor": 3, "rango": [3, 4] },
+      "Larga":      { "valor": 4, "rango": [3, 5], "maximo": 6 },
+      "Intervalos": { "valor": 8, "rango": [7, 8], "nota": "esfuerzo de los tramos fuertes" },
+      "Prueba 3 km": { "valor": 9, "rango": [8, 9] },
+      "Mínima":     { "valor": 2, "rango": [1, 3] },
+      "Extra":      { "valor": 3, "rango": [3, 4] }
+    },
+    "intervalos": "10 min trote suave → 4 × 4 min fuerte (~8/10) con 3 min suave entre cada uno → 5 min vuelta a la calma. Si cuesta, 3 × 3 min.",
+    "minima": "10-15 min suave o 20 min caminando",
+    "nota": "El plan del día y el tope de la larga vienen de la planilla (Diario D y Semana C28)."
+  },
+
+  "pruebas_fuerza_cada_8_semanas": [
+    { "id": "dominadas", "nombre": "Dominadas máximas (completas o nivel de la escalera)" },
+    { "id": "flexiones", "nombre": "Flexiones máximas en el suelo" },
+    { "id": "dead_hang", "nombre": "Dead hang máximo (s)" }
+  ]
+}

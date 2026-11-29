@@ -1,0 +1,1186 @@
+/* Meadow · v0.1 · Jardín + Entreno
+ * App web sin dependencias. Lee y escribe en la planilla a través del Apps Script.
+ * La dirección del Apps Script y la clave viven solo en este teléfono (localStorage).
+ */
+'use strict';
+
+const VERSION = '0.1.0';
+const INICIO_PLAN_POR_DEFECTO = '2026-11-30';
+const DIAS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+const DIAS_CORTOS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+const DIAS_NOMBRE = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const SESION_POR_DIA = { 1: 'A', 3: 'B', 5: 'C' }; // lunes, miércoles, viernes
+const ESFUERZO_TEXTO = { 1: 'Muy suave', 2: 'Muy suave', 3: 'Suave, frases largas', 4: 'Suave, frases largas', 5: 'Moderado, frases cortas', 6: 'Moderado, frases cortas', 7: 'Exigente', 8: 'Muy duro', 9: 'Casi máximo', 10: 'Máximo' };
+const NUTRI_DIA = {
+  fuerza: 'Proteína: 25-40 g a 2-3 h de la sesión',
+  larga: 'Carbohidrato 1-3 h antes · cereales hasta 6',
+  intervalos: 'Carbohidrato 1-3 h antes · cereales hasta 6',
+  domingo: 'Hoy toca B12',
+  otro: 'Legumbres con pimentón, cítricos o kiwi',
+};
+
+// ------------------------------------------------------------ almacenamiento local
+
+const guardado = {
+  leer(clave, defecto) { try { const v = localStorage.getItem('meadow.' + clave); return v === null ? defecto : JSON.parse(v); } catch (e) { return defecto; } },
+  escribir(clave, valor) { try { localStorage.setItem('meadow.' + clave, JSON.stringify(valor)); } catch (e) { /* lleno o bloqueado */ } },
+  borrar(clave) { try { localStorage.removeItem('meadow.' + clave); } catch (e) {} },
+};
+
+const app = {
+  config: guardado.leer('config', { url: '', token: '' }),
+  estado: guardado.leer('estado', null),
+  estadoHora: guardado.leer('estadoHora', 0),
+  rutina: null,
+  cola: guardado.leer('cola', []),
+  local: guardado.leer('local', {}),
+  red: 'ok', // ok | cargando | sin-conexion | error
+  timers: [],
+  wakeLock: null,
+};
+
+function guardarLocal() { guardado.escribir('local', app.local); }
+
+// ------------------------------------------------------------ fechas (siempre hora local del teléfono)
+
+function isoLocal(d) {
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function desdeIso(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+function hoyIso() { return isoLocal(new Date()); }
+function ayerIso() { const d = new Date(); d.setDate(d.getDate() - 1); return isoLocal(d); }
+function diaSemana(d) { return ((d.getDay() + 6) % 7) + 1; } // 1 = lunes … 7 = domingo
+function lunesDe(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (diaSemana(x) - 1)); return x; }
+function fechaLarga(d) { return DIAS_NOMBRE[diaSemana(d) - 1] + ' ' + d.getDate() + ' de ' + MESES[d.getMonth()]; }
+
+// ------------------------------------------------------------ plan del día
+
+function inicioPlan() { return desdeIso((app.estado && app.estado.inicioPlan) || INICIO_PLAN_POR_DEFECTO); }
+function semanaDelPlan(d) { return Math.floor((lunesDe(d) - lunesDe(inicioPlan())) / (7 * 86400000)) + 1; }
+function fase(semana) { return semana <= 4 ? 'Base' : semana <= 10 ? 'Intensidad' : 'Mantención'; }
+function seriesSemana(semana, base) {
+  // 2 series en semanas 1-2, después las del plan ("2-3" pasa a 3). La descarga se marca a mano por ahora.
+  if (base === 2) return 2;
+  return semana <= 2 ? 2 : 3;
+}
+
+function planDelDia(d) {
+  const dia = diaSemana(d);
+  const semana = Math.max(1, semanaDelPlan(d));
+  const antesDelPlan = d < inicioPlan();
+  const zona = app.rutina ? app.rutina.movilidad.zonas_por_dia[DIAS[dia - 1]] : null;
+  const p = { dia, semana, antesDelPlan, zona, tipo: 'descanso', titulo: '', detalle: '', nutri: NUTRI_DIA.otro };
+  if (SESION_POR_DIA[dia]) {
+    const letra = SESION_POR_DIA[dia];
+    Object.assign(p, { tipo: 'fuerza', letra, titulo: 'Fuerza ' + letra, detalle: seriesSemana(semana, 3) + ' series · ' + (app.rutina ? app.rutina.sesiones[letra].enfoque : ''), nutri: NUTRI_DIA.fuerza });
+    if ((semana - 1) % 8 === 0) p.prueba = 'fuerza';
+  } else if (dia === 2) {
+    Object.assign(p, { tipo: 'carrera', carrera: 'Suave', titulo: semana >= 11 ? 'Carrera suave 30 min + 4-6 aceleraciones' : 'Carrera suave 25-30 min', detalle: 'Ritmo de conversación' });
+  } else if (dia === 4) {
+    if ((semana - 1) % 8 === 0) Object.assign(p, { tipo: 'carrera', carrera: 'Prueba 3 km', titulo: 'Prueba 3 km', detalle: 'Antes, 10 min suaves' });
+    else if (semana >= 5) Object.assign(p, { tipo: 'carrera', carrera: 'Intervalos', titulo: 'Intervalos 4 × 4 min', detalle: '10 min suave → 4 × 4 min fuerte con 3 min suave → 5 min calma', nutri: NUTRI_DIA.intervalos });
+    else Object.assign(p, { tipo: 'carrera', carrera: 'Suave', titulo: 'Carrera suave 25-30 min' + (semana <= 2 ? ' (opcional)' : ''), detalle: 'Ritmo de conversación' });
+  } else if (dia === 6) {
+    const tope = (app.estado && app.estado.topeLarga) || 30;
+    Object.assign(p, { tipo: 'carrera', carrera: 'Larga', titulo: 'Carrera larga', detalle: 'Hoy no pases de ' + tope + ' min · ritmo de conversación', nutri: NUTRI_DIA.larga });
+  } else if (dia === 7) {
+    const yin = semana % 2 === 1 ? 'A' : 'B';
+    Object.assign(p, { tipo: 'domingo', yin, titulo: 'Yin yoga + movilidad activa', detalle: yin === 'A' ? 'Yin semana A · tren inferior · 30 min' : 'Yin semana B · cuerpo completo · 45 min', nutri: NUTRI_DIA.domingo });
+  }
+  if (dia === 4 && (semana - 1) % 4 === 0) p.pruebaMovilidad = true;
+  return p;
+}
+
+function esMinimaHoy() { return app.local.minima === hoyIso(); }
+
+// ------------------------------------------------------------ red: estado y cola de envíos
+
+/** Pide el estado por POST (la clave va en el cuerpo, nunca en la dirección). */
+async function pedirEstado(url, token) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token, accion: 'estado' }), cache: 'no-store' });
+  return r.json();
+}
+
+async function cargarEstado() {
+  if (!app.config.url) return;
+  app.red = navigator.onLine ? 'cargando' : 'sin-conexion';
+  pintarRed();
+  if (!navigator.onLine) return;
+  try {
+    const datos = await pedirEstado(app.config.url, app.config.token);
+    if (!datos.ok) throw new Error(datos.error || 'error');
+    app.estado = datos;
+    app.estadoHora = Date.now();
+    guardado.escribir('estado', datos);
+    guardado.escribir('estadoHora', app.estadoHora);
+    app.red = 'ok';
+    if (['', 'entreno'].includes(rutaActual()) && document.getElementById('hoja').hidden) render(); else pintarRed();
+  } catch (e) {
+    app.red = 'error';
+    pintarRed();
+  }
+}
+
+function nuevoId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+/** Agrega un registro a la cola local y lo intenta enviar. Devuelve su id. */
+function encolar(datos) {
+  const item = Object.assign({ id: nuevoId(), creado: Date.now() }, datos);
+  app.cola.push({ item, intentos: 0 });
+  guardado.escribir('cola', app.cola);
+  marcarLocal(item);
+  enviarCola();
+  return item.id;
+}
+
+/** Refleja al tiro lo registrado, sin esperar a la planilla. */
+function marcarLocal(item) {
+  const f = item.fecha || hoyIso();
+  app.local.hechos = (app.local.hechos || []).filter(h => h.creado > Date.now() - 8 * 86400000);
+  if (item.tipo === 'sesion' || item.tipo === 'carrera_app') {
+    const ambito = item.tipo === 'carrera_app' ? 'Running' : item.ambito;
+    app.local.hechos.push({ fecha: f, ambito, version: item.version || 'Completa', detalle: item.detalle || '', minutos: item.minutos || 0, id: item.id, creado: Date.now() });
+  }
+  if (item.tipo === 'deshacer') app.local.hechos = app.local.hechos.filter(h => h.id !== item.objetivo);
+  guardarLocal();
+}
+
+let enviando = false;
+async function enviarCola() {
+  if (enviando || !app.config.url || !app.cola.length) { pintarRed(); return; }
+  if (!navigator.onLine) { app.red = 'sin-conexion'; pintarRed(); return; }
+  enviando = true;
+  let alguno = false;
+  const probados = new Set();
+  let entrada;
+  // Recorre la cola hasta vaciarla, incluidos los registros que llegan mientras se envía.
+  while ((entrada = app.cola.find(x => !probados.has(x.item.id)))) {
+    probados.add(entrada.item.id);
+    try {
+      const r = await fetch(app.config.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // evita la consulta previa de CORS
+        body: JSON.stringify(Object.assign({ token: app.config.token }, entrada.item)),
+      });
+      const resp = await r.json();
+      if (!resp.ok) throw new Error(resp.error || 'error');
+      app.cola = app.cola.filter(x => x.item.id !== entrada.item.id);
+      alguno = true;
+    } catch (e) {
+      entrada.intentos++;
+      if (String(e.message).includes('autorizado')) { app.red = 'error'; break; }
+    }
+    guardado.escribir('cola', app.cola);
+  }
+  enviando = false;
+  if (alguno) {
+    if (!app.local.sesion && document.getElementById('hoja').hidden && !document.querySelector('.descanso')) avisoBreve('✓ Guardado en la planilla');
+    cargarEstado();
+  }
+  pintarRed();
+}
+
+function pintarRed() {
+  const el = document.getElementById('estado-red');
+  if (!el) return;
+  const pend = app.cola.length;
+  const txt = app.red === 'sin-conexion' ? 'Sin conexión · lo registrado queda guardado en el teléfono'
+    : app.red === 'error' ? 'No pude conectar con la planilla · reintento solo'
+    : app.red === 'cargando' ? 'Actualizando…' : '';
+  el.textContent = [txt, pend ? pend + (pend === 1 ? ' registro por enviar' : ' registros por enviar') : ''].filter(Boolean).join(' · ');
+}
+
+// ------------------------------------------------------------ utilidades de interfaz
+
+function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function $(sel) { return document.querySelector(sel); }
+
+let toastTimer = null;
+function avisoBreve(texto, accion) {
+  const t = document.getElementById('toast');
+  t.innerHTML = '<span>' + esc(texto) + '</span>' + (accion ? '<button type="button" id="toast-accion">' + esc(accion.texto) + '</button>' : '');
+  t.hidden = false;
+  if (accion) document.getElementById('toast-accion').onclick = () => { t.hidden = true; accion.hacer(); };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, accion ? 8000 : 3000);
+}
+
+function abrirHoja(html, alMontar) {
+  const h = document.getElementById('hoja');
+  h.innerHTML = '<div class="hoja" role="dialog" aria-modal="true"><div class="asa"></div>' + html + '</div>';
+  h.hidden = false;
+  h.onclick = e => { if (e.target === h) cerrarHoja(); };
+  if (alMontar) alMontar(h);
+}
+function cerrarHoja() { const h = document.getElementById('hoja'); h.hidden = true; h.innerHTML = ''; }
+
+function limpiarTimers() { app.timers.forEach(clearInterval); app.timers = []; }
+
+function idVideo(url) {
+  if (!url) return '';
+  const m = String(url).match(/(?:v=|shorts\/|youtu\.be\/)([\w-]{6,})/);
+  return m ? m[1] : '';
+}
+
+function bloqueVideo(url, etiqueta) {
+  if (!url) return '<div class="video" aria-label="Sin video">Sin video para este nivel</div>';
+  return '<div class="fila"><button type="button" class="boton claro" data-video="' + esc(url) + '" aria-label="Ver video: ' + esc(etiqueta) + '">▶ Ver técnica</button>' +
+    '<a class="chico muted" href="' + esc(url) + '" target="_blank" rel="noopener" style="flex:0 0 auto">Abrir en YouTube</a></div>';
+}
+
+function activarVideos(raiz) {
+  raiz.querySelectorAll('[data-video]').forEach(b => {
+    b.onclick = () => {
+      const id = idVideo(b.dataset.video);
+      if (!id) { window.open(b.dataset.video, '_blank'); return; }
+      const div = document.createElement('div');
+      div.className = 'video';
+      div.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&playsinline=1&rel=0&modestbranding=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="Video del ejercicio"></iframe>';
+      (b.closest('.fila') || b).replaceWith(div);
+    };
+  });
+}
+
+// Pantalla encendida durante las sesiones
+async function mantenerPantalla(activar) {
+  try {
+    if (activar && 'wakeLock' in navigator) {
+      if (!app.wakeLock) app.wakeLock = await navigator.wakeLock.request('screen');
+      app.wakeLock.addEventListener('release', () => { app.wakeLock = null; });
+    } else if (!activar && app.wakeLock) { await app.wakeLock.release(); app.wakeLock = null; }
+  } catch (e) { /* no disponible */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (app.local.sesion || (app.local.movilidad && app.local.movilidad.corriendo)) mantenerPantalla(true);
+    if (Date.now() - app.estadoHora > 60000) cargarEstado();
+    enviarCola();
+  }
+});
+
+// Sonido al terminar el descanso (también se ve en grande)
+let audioCtx = null;
+function prepararSonido() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {} }
+function sonar() {
+  try {
+    prepararSonido();
+    [0, 0.35].forEach(t => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = 660; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.4, audioCtx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.3);
+      o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.32);
+    });
+  } catch (e) {}
+}
+
+function mmss(seg) { seg = Math.max(0, Math.round(seg)); return Math.floor(seg / 60) + ':' + String(seg % 60).padStart(2, '0'); }
+
+// ------------------------------------------------------------ datos de la semana (planilla + lo local)
+
+function hechoLocal(fecha, ambito) {
+  return (app.local.hechos || []).filter(h => h.fecha === fecha && h.ambito === ambito);
+}
+
+/** Estado de un ámbito en una fecha: 'hecho' | 'minima' | 'pausa' | '' */
+function estadoDia(ambito, fecha) {
+  const lunes = app.estado && app.estado.lunes;
+  let v = '';
+  if (app.estado && lunes) {
+    const i = Math.round((desdeIso(fecha) - desdeIso(lunes)) / 86400000);
+    const fila = (app.estado.ambitos || []).find(a => a.ambito === ambito);
+    if (fila && i >= 0 && i < 7) v = fila.dias[i] === '✓' ? 'hecho' : fila.dias[i] === 'mín' ? 'minima' : '';
+  }
+  if (v !== 'hecho') {
+    const loc = hechoLocal(fecha, ambito);
+    if (loc.some(h => h.version === 'Completa')) v = 'hecho';
+    else if (!v && loc.some(h => h.version === 'Mínima')) v = 'minima';
+  }
+  return v;
+}
+
+function hechoHoy(ambito) { return estadoDia(ambito, hoyIso()) !== ''; }
+
+function estadoJardin() {
+  const e = app.estado;
+  if (!e) return { nombre: 'Sano', salud: 70, tutor: false, pausa: false };
+  const txt = String(e.estado || 'Sano');
+  return { nombre: txt.split(' · ')[0], salud: e.salud, tutor: txt.includes('tutor'), pausa: txt.includes('pausa') || e.pausaHoy };
+}
+
+// ------------------------------------------------------------ pantallas
+
+const rutas = {
+  '': pantallaJardin,
+  'entreno': pantallaEntreno,
+  'fuerza': pantallaFuerza,
+  'running': pantallaRunning,
+  'movilidad': pantallaMovilidad,
+  'meditacion': pantallaMeditacion,
+  'nutricion': pantallaNutricion,
+};
+
+function rutaActual() { return (location.hash.replace(/^#\/?/, '').split('?')[0]) || ''; }
+
+function render() {
+  limpiarTimers();
+  const ruta = rutaActual();
+  const enSesion = ruta === 'fuerza' && app.local.sesion;
+  document.body.classList.toggle('sin-nav', !!enSesion || !app.config.url);
+  document.querySelectorAll('.nav a').forEach(a => {
+    const tab = a.dataset.tab;
+    a.classList.toggle('activa', (tab === 'jardin' && ruta === '') || tab === ruta || (tab === 'entreno' && ['fuerza', 'running', 'movilidad'].includes(ruta)));
+  });
+  const raiz = document.getElementById('app');
+  if (!app.config.url || !app.config.token) { pantallaInicio(raiz); return; }
+  if (!app.rutina) { raiz.innerHTML = '<p class="muted">Cargando…</p>'; return; }
+  (rutas[ruta] || pantallaJardin)(raiz);
+  pintarRed();
+}
+
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+
+// ---------- primera vez
+
+function pantallaInicio(raiz) {
+  raiz.innerHTML = `
+    <h1 style="margin-top:24px">Meadow</h1>
+    <p class="muted">Para empezar, pega la dirección del Apps Script y tu clave. Quedan guardadas solo en este teléfono.</p>
+    <div class="tarjeta">
+      <label>Dirección del Apps Script (termina en /exec)<input type="url" id="cfg-url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(app.config.url)}"></label>
+      <label>Clave<input type="password" id="cfg-token" autocomplete="off" value="${esc(app.config.token)}"></label>
+      <button class="boton" id="cfg-guardar" type="button">Guardar y probar</button>
+      <p class="chico muted" id="cfg-msg"></p>
+    </div>`;
+  $('#cfg-guardar').onclick = async () => {
+    const url = $('#cfg-url').value.trim(), token = $('#cfg-token').value.trim();
+    const msg = $('#cfg-msg');
+    if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { msg.textContent = 'La dirección debe empezar con https://script.google.com y terminar en /exec.'; return; }
+    msg.textContent = 'Probando…';
+    try {
+      const d = await pedirEstado(url, token);
+      if (!d.ok) { msg.textContent = d.error === 'no autorizado' ? 'La clave no coincide con la del Apps Script.' : 'Respondió con un error: ' + d.error; return; }
+      app.config = { url, token };
+      guardado.escribir('config', app.config);
+      app.estado = d; app.estadoHora = Date.now();
+      guardado.escribir('estado', d);
+      location.hash = '#/';
+      render();
+    } catch (e) { msg.textContent = 'No pude conectar. Revisa la dirección y que estés con internet.'; }
+  };
+}
+
+// ---------- Jardín
+
+function escenaJardin(estado, noche) {
+  // Jardín provisorio (se reemplaza por los loops). Cambia con el estado y con la hora.
+  const cielo = noche ? ['#2E3550', '#4A4E6A'] : ['#F6EEDC', '#E9E4CF'];
+  const hoja = { Florece: '#5E8049', Sano: '#6E8C5C', Sediento: '#A59A5A', Marchito: '#9A8A6A' }[estado.nombre] || '#6E8C5C';
+  const caida = { Florece: 0, Sano: 4, Sediento: 14, Marchito: 30 }[estado.nombre] || 4;
+  const flores = estado.nombre === 'Florece' ? 5 : estado.nombre === 'Sano' ? 2 : 0;
+  const estrellas = noche ? Array.from({ length: estado.nombre === 'Florece' || estado.nombre === 'Sano' ? 40 : 10 }, (_, i) => {
+    const x = (i * 73) % 390, y = (i * 47) % 180; return `<circle cx="${x}" cy="${y + 10}" r="${i % 3 ? 1 : 1.6}" fill="#F5F1E6" opacity="${0.4 + (i % 5) / 10}"/>`;
+  }).join('') : '';
+  let floresSvg = '';
+  const pos = [[150, 205], [238, 190], [120, 250], [262, 240], [196, 160]];
+  for (let i = 0; i < flores; i++) floresSvg += `<circle cx="${pos[i][0]}" cy="${pos[i][1]}" r="9" fill="#E3B3A2"/><circle cx="${pos[i][0]}" cy="${pos[i][1]}" r="3.5" fill="#F2D7A6"/>`;
+  return `<svg class="escena" viewBox="0 0 390 460" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs><linearGradient id="cielo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${cielo[0]}"/><stop offset="1" stop-color="${cielo[1]}"/></linearGradient></defs>
+    <rect width="390" height="460" fill="url(#cielo)"/>${estrellas}
+    ${noche ? '<circle cx="320" cy="70" r="18" fill="#F2E9CF" opacity="0.9"/>' : '<circle cx="320" cy="70" r="26" fill="#F2D7A6" opacity="0.8"/>'}
+    <ellipse cx="195" cy="470" rx="320" ry="110" fill="${noche ? '#38402F' : '#C9C7A0'}"/>
+    <g transform="rotate(${caida * 0.3} 195 380)">
+      <path d="M195 380 C 193 320, 198 270, 195 200" stroke="${hoja}" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <path d="M195 300 C 160 ${290 + caida}, 135 ${270 + caida}, 120 ${250 + caida * 1.5} C 150 ${255 + caida}, 180 ${270 + caida}, 195 290" fill="${hoja}"/>
+      <path d="M195 260 C 230 ${250 + caida}, 255 ${232 + caida}, 270 ${215 + caida * 1.5} C 240 ${220 + caida}, 210 ${232 + caida}, 195 252" fill="${hoja}"/>
+      <path d="M195 225 C 172 ${212 + caida}, 158 ${196 + caida}, 150 ${180 + caida * 1.4} C 168 ${186 + caida}, 185 ${200 + caida}, 195 218" fill="${hoja}"/>
+      ${floresSvg}
+    </g>
+    ${estado.tutor ? '<line x1="222" y1="390" x2="222" y2="200" stroke="#8A6E4B" stroke-width="4" stroke-linecap="round"/><path d="M222 260 Q 210 262 197 258" stroke="#B5A07A" stroke-width="2" fill="none"/>' : ''}
+    <path d="M160 380 h70 l-8 44 h-54 z" fill="#B88A68"/>
+    ${estado.pausa ? '<g transform="translate(185 395)"><rect width="5" height="16" rx="2" fill="#F5F1E6"/><rect x="10" width="5" height="16" rx="2" fill="#F5F1E6"/></g>' : ''}
+  </svg>`;
+}
+
+function avisoDelDia() {
+  const hora = new Date().getHours();
+  const hoy = hoyIso();
+  if (hora >= 4 && hora < 12 && app.local.noche !== hoy) {
+    const ayer = (app.estado && app.estado.suenoSemana || []).find(s => s.fecha === ayerIso());
+    if (!(ayer && ayer.nocheRespondida)) return { tipo: 'noche' };
+  }
+  const atascados = app.cola.filter(x => x.intentos >= 3).length;
+  if (atascados) return { tipo: 'cola', n: atascados };
+  const p = planDelDia(new Date());
+  if (!p.antesDelPlan && p.dia === 1 && [5, 11].includes(p.semana) && app.local.avisoFase !== p.semana) return { tipo: 'fase', semana: p.semana };
+  return null;
+}
+
+function pantallaJardin(raiz) {
+  const ahora = new Date();
+  const noche = ahora.getHours() >= 20 || ahora.getHours() < 6;
+  const est = estadoJardin();
+  const p = planDelDia(ahora);
+  const aviso = avisoDelDia();
+  const minima = esMinimaHoy();
+
+  let hoyHtml;
+  const etiquetaMin = minima ? ' <span class="chico muted">· versión mínima</span>' : '';
+  if (p.tipo === 'fuerza') {
+    const hecho = hechoHoy('Fuerza');
+    hoyHtml = `<h2>${esc(p.titulo)}${p.prueba ? ' + prueba' : ''}${etiquetaMin}</h2><p class="muted chico">${esc(p.detalle)}</p>
+      <div class="fila"><a class="boton" href="#/fuerza">${hecho ? 'Hecha ✓ · ver' : app.local.sesion ? 'Continuar' : 'Empezar'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
+  } else if (p.tipo === 'carrera') {
+    const hecho = hechoHoy('Running');
+    hoyHtml = `<h2>${esc(p.titulo)}${etiquetaMin}</h2><p class="muted chico">${esc(p.detalle)}</p>
+      <div class="fila"><a class="boton" href="#/running">${hecho ? 'Registrada ✓' : 'Registrar carrera'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
+  } else {
+    const hecho = hechoHoy('Movilidad');
+    hoyHtml = `<h2>${esc(p.titulo)}</h2><p class="muted chico">${esc(p.detalle)}</p>
+      <div class="fila"><a class="boton" href="#/movilidad">${hecho ? 'Hecha ✓' : 'Iniciar sesión'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
+  }
+  const estirar = p.zona && p.tipo !== 'domingo' ? 'Estiramiento: ' + p.zona.nombre.split(':')[0] : '';
+
+  let avisoHtml = '';
+  if (aviso && aviso.tipo === 'noche') {
+    avisoHtml = `<div class="tarjeta"><p>¿Cómo fue la noche?</p><div class="fila"><button class="boton claro" type="button" data-noche="Tranquila">Tranquila</button><button class="boton claro" type="button" data-noche="Difícil">Difícil</button></div></div>`;
+  } else if (aviso && aviso.tipo === 'cola') {
+    avisoHtml = `<div class="tarjeta"><p>${aviso.n} ${aviso.n === 1 ? 'registro no se ha podido' : 'registros no se han podido'} enviar a la planilla. Quedan guardados en el teléfono.</p><button class="boton claro" type="button" id="reintentar">Reintentar ahora</button></div>`;
+  } else if (aviso && aviso.tipo === 'fase') {
+    avisoHtml = `<div class="tarjeta"><p>Empieza la fase de ${esc(fase(aviso.semana))}. ${aviso.semana === 5 ? 'Desde esta semana, los jueves son de intervalos.' : 'Los martes suman aceleraciones al final.'}</p><button class="enlace" type="button" id="ok-fase">Entendido</button></div>`;
+  }
+
+  raiz.innerHTML = `
+    <section class="jardin ${noche ? 'noche' : ''}">
+      ${escenaJardin(est, noche)}
+      <div class="cabeza">
+        <span class="chico ${noche ? '' : 'muted'}">${esc(fechaLarga(ahora))}</span>
+        <h1>${p.antesDelPlan ? 'Mañana empieza' : 'Semana ' + p.semana + ' · ' + fase(p.semana)}</h1>
+      </div>
+      <div class="fila" style="flex-direction:column;align-items:flex-start;gap:8px">
+        ${est.tutor ? '<button class="tutor-nota" type="button" id="tutor">Con tutor · toca para ver por qué</button>' : ''}
+        <button class="estado" type="button" id="ver-semana">${esc(est.nombre)} · <span class="muted">${est.salud}%</span> ›</button>
+      </div>
+    </section>
+    ${avisoHtml}
+    <section class="tarjeta">
+      <span class="etiqueta">Hoy toca</span>
+      ${hoyHtml}
+      <p class="chico muted">${esc([estirar, p.nutri].filter(Boolean).join(' · '))}</p>
+    </section>
+    <div class="fila entre"><button class="enlace" type="button" id="descanso">${est.pausa ? 'Hoy en pausa · quitar' : 'Descanso justificado'}</button><button class="enlace" type="button" id="ajustes">Ajustes</button></div>
+    <p class="estado-red" id="estado-red"></p>`;
+
+  raiz.querySelectorAll('[data-noche]').forEach(b => b.onclick = () => {
+    encolar({ tipo: 'noche', fecha: hoyIso(), valor: b.dataset.noche });
+    app.local.noche = hoyIso(); guardarLocal(); render();
+  });
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  on('cuesta', hojaCuestaArriba);
+  on('ver-semana', hojaSemana);
+  on('tutor', hojaSemana);
+  on('descanso', hojaDescanso);
+  on('ajustes', hojaAjustes);
+  on('reintentar', () => { app.cola.forEach(x => x.intentos = 0); enviarCola(); render(); });
+  on('ok-fase', () => { app.local.avisoFase = p.semana; guardarLocal(); render(); });
+}
+
+// ---------- hojas
+
+function hojaSemana() {
+  const e = app.estado;
+  const lunes = e ? desdeIso(e.lunes) : lunesDe(new Date());
+  const hoy = hoyIso();
+  const ambitos = ['Meditación', 'Fuerza', 'Running', 'Movilidad', 'Sueño', 'Alimentación'];
+  let filas = '<span></span>' + DIAS_CORTOS.map((d, i) => { const f = new Date(lunes); f.setDate(f.getDate() + i); return `<span class="dia ${isoLocal(f) === hoy ? 'hoy' : ''}">${d}</span>`; }).join('');
+  let peor = null;
+  ambitos.forEach(a => {
+    filas += `<span>${a}</span>`;
+    for (let i = 0; i < 7; i++) {
+      const f = new Date(lunes); f.setDate(f.getDate() + i);
+      const v = estadoDia(a, isoLocal(f));
+      filas += `<span class="punto ${v === 'hecho' ? 'hecho' : v === 'minima' ? 'minima' : ''} ${isoLocal(f) === hoy ? 'hoy' : ''}"></span>`;
+    }
+    const fila = e && (e.ambitos || []).find(x => x.ambito === a);
+    if (fila) { const pct = parseInt(fila.semana) || 0; if (!peor || pct < peor.pct) peor = { a, pct }; }
+  });
+  const est = estadoJardin();
+  abrirHoja(`<span class="etiqueta">La semana</span><h2>${esc(est.nombre)} · ${est.salud}%</h2>
+    <div class="grilla">${filas}</div>
+    ${peor ? `<p class="chico muted">Más atrasado: ${esc(peor.a)}</p>` : ''}
+    ${est.tutor ? `<p class="chico">Con tutor: más de 2 versiones mínimas en los últimos 7 días (${app.estado ? app.estado.minimas7dias : ''}).</p>` : ''}
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
+function hojaCuestaArriba() {
+  abrirHoja(`<span class="etiqueta">Día cuesta arriba</span><h2>Hoy, la versión mínima</h2>
+    <div class="lista-linea">
+      <div><span>Meditación</span><span class="muted">5 min</span></div>
+      <div><span>Fuerza</span><span class="muted">bloque A en superserie · ~12 min</span></div>
+      <div><span>Running</span><span class="muted">10-15 min suave o 20 caminando</span></div>
+      <div><span>Movilidad</span><span class="muted">5 min en 2 zonas</span></div>
+      <div><span>Nutrición</span><span class="muted">registrar aunque sea un toque</span></div>
+    </div>
+    <p class="serif-it muted">Mantiene el jardín, no lo hace crecer.</p>
+    <div class="fila"><button class="boton" type="button" id="si-minima">Cambiar a mínima</button><button class="boton claro" type="button" onclick="cerrarHoja()">Volver</button></div>`, h => {
+    h.querySelector('#si-minima').onclick = () => { app.local.minima = hoyIso(); guardarLocal(); cerrarHoja(); render(); };
+  });
+}
+
+function hojaDescanso() {
+  const pausa = estadoJardin().pausa;
+  const idLocal = app.local.pausa && app.local.pausa.fecha === hoyIso() ? app.local.pausa.id : null;
+  if (pausa || idLocal) {
+    const id = idLocal || ((app.estado && app.estado.sesionesHoy || []).find(s => s.version === 'Justificado') || {}).id;
+    abrirHoja(`<span class="etiqueta">Descanso justificado</span><h2>Hoy está en pausa</h2><p class="muted">¿Quieres quitar la pausa?</p>
+      <div class="fila"><button class="boton" type="button" id="quitar">Quitar pausa</button><button class="boton claro" type="button" onclick="cerrarHoja()">Volver</button></div>`, h => {
+      h.querySelector('#quitar').onclick = () => {
+        if (id) deshacer(id);
+        app.local.pausa = null; guardarLocal(); cerrarHoja(); render();
+      };
+    });
+    return;
+  }
+  abrirHoja(`<span class="etiqueta">Descanso justificado</span><h2>¿Hoy descansas por enfermedad o dolor?</h2><p class="muted">El jardín se pausa y no baja.</p>
+    <div class="fila"><button class="boton" type="button" id="pausar">Sí, pausar hoy</button><button class="boton claro" type="button" onclick="cerrarHoja()">Volver</button></div>`, h => {
+    h.querySelector('#pausar').onclick = () => {
+      const id = encolar({ tipo: 'sesion', fecha: hoyIso(), ambito: 'Descanso', detalle: 'Descanso justificado', version: 'Justificado' });
+      app.local.pausa = { fecha: hoyIso(), id }; guardarLocal(); cerrarHoja(); render();
+    };
+  });
+}
+
+function hojaAjustes() {
+  const desc = app.local.descanso || 90;
+  abrirHoja(`<span class="etiqueta">Ajustes</span>
+    <div class="lista-linea">
+      <div><span>Descanso entre series</span><div class="segmento" style="width:150px"><button type="button" data-desc="60" class="${desc === 60 ? 'si' : ''}">60 s</button><button type="button" data-desc="90" class="${desc === 90 ? 'si' : ''}">90 s</button></div></div>
+      <div><span>Registros por enviar</span><span class="muted">${app.cola.length}</span></div>
+      <div><span>Versión</span><span class="muted">${VERSION}</span></div>
+    </div>
+    <label>Dirección del Apps Script<input type="url" id="aj-url" value="${esc(app.config.url)}"></label>
+    <label>Clave<input type="password" id="aj-token" value="${esc(app.config.token)}"></label>
+    <div class="fila"><button class="boton" type="button" id="aj-guardar">Guardar</button><button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button></div>
+    <button class="enlace" type="button" id="aj-recargar">Buscar una versión nueva</button>`, h => {
+    h.querySelectorAll('[data-desc]').forEach(b => b.onclick = () => { app.local.descanso = Number(b.dataset.desc); guardarLocal(); hojaAjustes(); });
+    h.querySelector('#aj-guardar').onclick = () => {
+      app.config = { url: h.querySelector('#aj-url').value.trim(), token: h.querySelector('#aj-token').value.trim() };
+      guardado.escribir('config', app.config); cerrarHoja(); cargarEstado(); enviarCola();
+    };
+    h.querySelector('#aj-recargar').onclick = async () => {
+      if ('serviceWorker' in navigator) { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); }
+      location.reload();
+    };
+  });
+}
+
+function deshacer(id) {
+  const enCola = app.cola.find(x => x.item.id === id);
+  if (enCola) {
+    app.cola = app.cola.filter(x => x.item.id !== id);
+    guardado.escribir('cola', app.cola);
+    app.local.hechos = (app.local.hechos || []).filter(h => h.id !== id); guardarLocal();
+  } else {
+    encolar({ tipo: 'deshacer', objetivo: id });
+  }
+}
+
+// ---------- Entreno: la semana
+
+function lunaSvg(respuesta) {
+  if (respuesta === 'Completa') return '<svg viewBox="0 0 20 20" aria-label="A la cama 21:30"><circle cx="10" cy="10" r="7.5" fill="#4F6B3F"/></svg>';
+  if (respuesta === 'Mínima') return '<svg viewBox="0 0 20 20" aria-label="A la cama 22:00"><circle cx="10" cy="10" r="7.5" fill="none" stroke="#4F6B3F" stroke-width="1.5"/><path d="M10 2.5 A7.5 7.5 0 0 1 10 17.5 Z" fill="#4F6B3F"/></svg>';
+  if (respuesta === 'No') return '<svg viewBox="0 0 20 20" aria-label="No"><circle cx="10" cy="10" r="7.5" fill="none" stroke="#B9B19C" stroke-width="1.5"/></svg>';
+  return '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="1.5" fill="#C9C1AC"/></svg>';
+}
+
+function pantallaEntreno(raiz) {
+  const ahora = new Date();
+  const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(ahora);
+  const hoy = hoyIso();
+  const p = planDelDia(ahora);
+  const plan = i => { const f = new Date(lunes); f.setDate(f.getDate() + i); return { f, iso: isoLocal(f), p: planDelDia(f) }; };
+
+  let filas = '<span></span>' + DIAS_CORTOS.map((d, i) => `<span class="dia ${plan(i).iso === hoy ? 'hoy' : ''}">${d}</span>`).join('');
+  [['Fuerza', x => x.p.tipo === 'fuerza'], ['Running', x => x.p.tipo === 'carrera'], ['Movilidad', () => true]].forEach(([a, toca]) => {
+    filas += `<span>${a}</span>`;
+    for (let i = 0; i < 7; i++) {
+      const x = plan(i);
+      const v = estadoDia(a, x.iso);
+      const cls = v === 'hecho' ? 'hecho' : v === 'minima' ? 'minima' : toca(x) ? '' : 'nada';
+      filas += `<span class="punto ${cls} ${x.iso === hoy ? 'hoy' : ''}"></span>`;
+    }
+  });
+  const sueno = (app.estado && app.estado.suenoSemana) || [];
+  filas += '<span class="muted">Sueño</span>';
+  let dificiles = 0;
+  for (let i = 0; i < 7; i++) {
+    const s = sueno[i] || {};
+    if (s.dificil) dificiles++;
+    filas += `<span class="luna">${lunaSvg(s.respuesta)}${s.dificil ? '<span class="x" aria-label="noche difícil">✕</span>' : ''}</span>`;
+  }
+
+  const resto = [];
+  for (let i = 0; i < 7; i++) {
+    const x = plan(i);
+    if (x.iso <= hoy) continue;
+    resto.push(`<div><span>${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.tipo === 'fuerza' ? x.p.titulo : x.p.titulo)}</span><span class="muted">○</span></div>`);
+  }
+
+  const destino = p.tipo === 'fuerza' ? '#/fuerza' : p.tipo === 'carrera' ? '#/running' : '#/movilidad';
+  raiz.innerHTML = `
+    <h1>Entreno</h1>
+    <p class="muted chico">${p.antesDelPlan ? 'El plan parte el lunes 30 de noviembre' : 'Semana ' + p.semana + ' · ' + fase(p.semana)}</p>
+    <section class="tarjeta">
+      <div class="grilla" style="row-gap:10px">${filas}</div>
+      <p class="chico muted">Noches difíciles esta semana: ${dificiles}</p>
+    </section>
+    <div class="segmento" role="tablist">
+      <button type="button" class="${p.tipo === 'fuerza' ? 'si' : ''}" onclick="location.hash='#/fuerza'">Fuerza</button>
+      <button type="button" class="${p.tipo === 'carrera' ? 'si' : ''}" onclick="location.hash='#/running'">Running</button>
+      <button type="button" class="${p.tipo === 'domingo' ? 'si' : ''}" onclick="location.hash='#/movilidad'">Movilidad</button>
+    </div>
+    <section class="tarjeta">
+      <span class="etiqueta">Hoy</span>
+      <h2>${esc(p.titulo)}</h2><p class="muted chico">${esc(p.detalle)}</p>
+      <a class="boton" href="${destino}">${p.tipo === 'carrera' ? 'Registrar carrera' : 'Empezar sesión'}</a>
+    </section>
+    ${resto.length ? `<section><span class="etiqueta">Resto de la semana</span><div class="lista-linea" style="margin-top:6px">${resto.join('')}</div></section>` : ''}
+    <p class="estado-red" id="estado-red"></p>`;
+}
+
+// ---------- Fuerza: sesión en modo foco
+
+function nivelGuardado(ejId, ej) {
+  const niveles = app.local.niveles || {};
+  if (niveles[ejId] !== undefined) return Math.min(niveles[ejId], ej.escalera.length - 1);
+  const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+  if (uv && uv.nivel) {
+    const i = ej.escalera.findIndex(n => uv.nivel.startsWith(n.nivel));
+    if (i >= 0) return i;
+  }
+  return 0; // todo parte en el nivel 1
+}
+
+function pasosSesion(letra, minima) {
+  const r = app.rutina;
+  const s = r.sesiones[letra];
+  const pasos = [];
+  s.bloques.forEach(b => {
+    if (minima && b.id !== 'A') return;
+    b.ejercicios.forEach((ejId, k) => pasos.push({ ejId, bloque: b.id, tipo: b.tipo, par: b.tipo === 'superserie' ? b.ejercicios[1 - k] : null, codigo: b.id === 'A0' ? 'A0' : b.id + (k + 1) }));
+  });
+  pasos.push({ cierre: true });
+  return pasos;
+}
+
+function ejercicioDe(ejId) { return ejId === 'saltos' ? app.rutina.saltos : app.rutina.ejercicios[ejId]; }
+
+function nuevaSesion(letra, minima) {
+  const semana = Math.max(1, semanaDelPlan(new Date()));
+  const ses = { fecha: hoyIso(), letra, minima, inicio: Date.now(), paso: 0, semana, ej: {}, movPost: false, molestia: 'No', zona: '', cuando: 'hoy' };
+  pasosSesion(letra, minima).forEach(p => {
+    if (p.cierre) return;
+    const ej = ejercicioDe(p.ejId);
+    if (p.ejId === 'saltos') {
+      const n = semana <= 2 ? 2 : ej.series;
+      ses.ej.saltos = { series: n, hechas: Array(n).fill(false), variante: semana <= 2 ? 'pogo' : 'pogo + salto largo' };
+      return;
+    }
+    const n = seriesSemana(semana, ej.series);
+    const nivel = nivelGuardado(p.ejId, ej);
+    const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+    let reps = Array(n).fill(ej.reps[0]);
+    if (uv && uv.reps && uv.nivel && uv.nivel.startsWith(ej.escalera[nivel].nivel)) {
+      const prev = uv.reps.split(/[,\s]+/).map(Number).filter(x => !isNaN(x) && x > 0);
+      if (prev.length) reps = reps.map((_, i) => prev[Math.min(i, prev.length - 1)]);
+    }
+    const kg = (app.local.kg || {})[p.ejId] || '';
+    ses.ej[p.ejId] = { series: n, reps, hechas: Array(n).fill(false), nivel, kg, rir: semana <= 2 ? 3 : null, check: false };
+  });
+  app.local.sesion = ses;
+  guardarLocal();
+  return ses;
+}
+
+function subeDeNivel(ejId, ej) {
+  // Si la última vez completó todas las series en el tope del rango en este nivel, propone el siguiente.
+  const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+  const nivel = app.local.sesion.ej[ejId].nivel;
+  if (!uv || !uv.reps || nivel >= ej.escalera.length - 1) return false;
+  if (!uv.nivel || !uv.nivel.startsWith(ej.escalera[nivel].nivel)) return false;
+  const prev = uv.reps.split(/[,\s]+/).map(Number).filter(x => !isNaN(x) && x > 0);
+  return prev.length >= (uv.series || prev.length) && prev.every(x => x >= ej.reps[1]);
+}
+
+function pantallaFuerza(raiz) {
+  const p = planDelDia(new Date());
+  let ses = app.local.sesion;
+  if (ses && ses.fecha !== hoyIso() && ses.fecha !== ayerIso()) { app.local.sesion = null; guardarLocal(); ses = null; }
+
+  if (!ses) {
+    // Vista previa antes de iniciar
+    const letra = p.tipo === 'fuerza' ? p.letra : (app.local.letraElegida || 'A');
+    const minima = esMinimaHoy();
+    const s = app.rutina.sesiones[letra];
+    const lista = pasosSesion(letra, minima).filter(x => !x.cierre).map(x => {
+      const ej = ejercicioDe(x.ejId);
+      return `<div><span>${esc(x.codigo)} · ${esc(ej.nombre)}</span><span class="muted chico">${esc(Array.isArray(ej.reps) ? ej.reps.join('-') : '')} ${esc(ej.unidad || '')}</span></div>`;
+    }).join('');
+    const hecho = hechoHoy('Fuerza');
+    raiz.innerHTML = `
+      <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
+      <h1>${esc(s.nombre)}${minima ? ' · mínima' : ''}</h1>
+      <p class="muted chico">${esc(s.enfoque)} · ${seriesSemana(Math.max(1, p.semana), 3)} series${minima ? ' · solo bloque A' : ''}</p>
+      ${p.tipo !== 'fuerza' ? `<div class="segmento">${['A', 'B', 'C'].map(l => `<button type="button" data-letra="${l}" class="${l === letra ? 'si' : ''}">Fuerza ${l}</button>`).join('')}</div><p class="chico muted">Hoy no toca fuerza: elige la sesión si igual quieres registrarla.</p>` : ''}
+      ${hecho ? '<p class="tarjeta">Ya registraste la sesión de hoy ✓</p>' : ''}
+      <section class="tarjeta"><div class="lista-linea">${lista}</div></section>
+      <p class="chico muted">Calentamiento 5 min: círculos de hombros, muñecas y caderas · 10 sentadillas · 20 s colgado.</p>
+      <div class="fila"><button class="boton" type="button" id="iniciar">Iniciar</button>${minima ? '' : '<button class="boton claro" type="button" id="iniciar-min">Versión mínima</button>'}</div>
+      <p class="estado-red" id="estado-red"></p>`;
+    raiz.querySelectorAll('[data-letra]').forEach(b => b.onclick = () => { app.local.letraElegida = b.dataset.letra; guardarLocal(); render(); });
+    const iniciar = min => { prepararSonido(); nuevaSesion(letra, min); mantenerPantalla(true); render(); };
+    $('#iniciar').onclick = () => iniciar(minima);
+    const im = $('#iniciar-min'); if (im) im.onclick = () => iniciar(true);
+    return;
+  }
+
+  mantenerPantalla(true);
+  const pasos = pasosSesion(ses.letra, ses.minima);
+  const paso = pasos[Math.min(ses.paso, pasos.length - 1)];
+  const transcurrido = () => mmss((Date.now() - ses.inicio) / 1000);
+  const barra = pasos.filter(x => !x.cierre).map((x, i) => `<span class="${i < ses.paso ? 'lista' : i === ses.paso ? 'actual' : ''}"></span>`).join('');
+  const cabeza = `
+    <div class="fila entre"><button class="volver" type="button" id="salir">‹ Salir</button><span style="font-weight:600">${esc(app.rutina.sesiones[ses.letra].nombre)} · <span id="crono">${transcurrido()}</span></span><span class="chico muted">${ses.minima ? 'Mínima' : ''}</span></div>
+    <div class="barra-sesion">${barra}</div>`;
+
+  if (paso.cierre) { pantallaCierreFuerza(raiz, ses, cabeza); return; }
+
+  const ej = ejercicioDe(paso.ejId);
+  const est = ses.ej[paso.ejId];
+  let cuerpo = '';
+  if (paso.ejId === 'saltos') {
+    const v = ej.variantes[ses.semana <= 2 ? 'pogo' : 'salto_largo'];
+    cuerpo = `${bloqueVideo(v.video, v.nombre)}
+      <h2>Saltos · ${esc(est.variante)}</h2><p class="muted">${est.series} × ${ses.semana <= 2 ? '5' : '3-5'} · ${esc(ej.indicacion)}</p>
+      <div class="chips">${est.hechas.map((h, i) => `<button type="button" class="chip ${h ? 'si' : ''}" data-salto="${i}">Serie ${i + 1}${h ? ' ✓' : ''}</button>`).join('')}</div>`;
+  } else {
+    const nivel = ej.escalera[est.nivel];
+    const uv = app.estado && app.estado.ultimaVez && app.estado.ultimaVez[ej.nombre];
+    const ultima = uv ? `Última vez: ${esc(uv.reps)}${uv.nivel && uv.nivel !== nivel.nivel ? ' · ' + esc(uv.nivel) : ''}` : 'Última vez: —';
+    const opciones = ej.escalera.map((n, i) => `<option value="${i}" ${i === est.nivel ? 'selected' : ''}>Nivel ${i + 1} · ${esc(n.nivel)}</option>`).join('');
+    const unidad = ej.unidad || 'reps';
+    const sube = subeDeNivel(paso.ejId, ej);
+    if (ej.registro === 'check') {
+      cuerpo = `${bloqueVideo(nivel.video, ej.nombre)}
+        <span class="etiqueta">${esc(paso.codigo)}</span><h2>${esc(ej.nombre)}</h2>
+        <select id="nivel" aria-label="Nivel">${opciones}</select>
+        <p class="muted">${est.series} × ${esc(ej.reps.join('-'))} ${esc(unidad)}${ej.alternativa ? ' · o ' + esc(ej.alternativa.nombre) : ''}</p>
+        ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}"></label>` : ''}
+        <button type="button" class="boton ${est.check ? '' : 'claro'}" id="check">${est.check ? 'Hecho ✓' : 'Marcar hecho'}</button>`;
+    } else {
+      const filas = est.reps.map((r, i) => `<div class="serie"><span class="n">Serie ${i + 1}</span>
+        <button type="button" class="redondo" data-menos="${i}" aria-label="Menos">−</button><span class="valor">${r}</span>
+        <button type="button" class="redondo" data-mas="${i}" aria-label="Más">+</button>
+        <button type="button" class="marcar ${est.hechas[i] ? 'si' : ''}" data-hecha="${i}" aria-label="Serie ${i + 1} hecha">✓</button></div>`).join('');
+      const ultimaHecha = est.hechas.every(Boolean);
+      cuerpo = `${bloqueVideo(nivel.video, ej.nombre)}
+        <span class="etiqueta">${esc(paso.codigo)}${paso.par ? ' · superserie con ' + esc(ejercicioDe(paso.par).nombre) : ''}</span>
+        <h2>${esc(ej.nombre)}</h2>
+        <select id="nivel" aria-label="Nivel">${opciones}</select>
+        <div class="fila entre chico"><span class="muted">${esc(ultima)}</span><span>meta ${esc(ej.reps.join('-'))} ${esc(unidad)}</span></div>
+        ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}" placeholder="anótalos una vez"></label>` : ''}
+        ${sube ? `<div class="aviso-nivel"><span>La vez pasada llegaste al tope. Hoy puedes subir de nivel.</span><button class="boton chico" type="button" id="subir">Subir</button></div>` : ''}
+        <div>${filas}</div>
+        ${ultimaHecha ? `<div><span class="chico muted">Reserva en la última serie</span><div class="chips" style="margin-top:6px">${[0, 1, 2, 3, 4].map(n => `<button type="button" class="chip ${est.rir === n ? 'si' : ''}" data-rir="${n}">${n}</button>`).join('')}</div></div>` : ''}
+        ${ej.nota ? `<p class="chico muted">${esc(ej.nota)}</p>` : ''}`;
+    }
+  }
+
+  raiz.innerHTML = `${cabeza}${cuerpo}
+    <div class="fila"><button class="boton claro" type="button" id="anterior" ${ses.paso === 0 ? 'disabled' : ''}>‹ Anterior</button><button class="boton" type="button" id="siguiente">${ses.paso === pasos.length - 2 ? 'Cerrar sesión' : 'Siguiente ›'}</button></div>`;
+  activarVideos(raiz);
+  app.timers.push(setInterval(() => { const c = $('#crono'); if (c) c.textContent = transcurrido(); }, 1000));
+
+  const guardar = () => { app.local.sesion = ses; guardarLocal(); };
+  const ir = n => { ses.paso = Math.max(0, Math.min(pasos.length - 1, n)); guardar(); window.scrollTo(0, 0); render(); };
+  $('#anterior').onclick = () => ir(ses.paso - 1);
+  $('#siguiente').onclick = () => ir(ses.paso + 1);
+  $('#salir').onclick = () => {
+    abrirHoja(`<h2>¿Salir de la sesión?</h2><p class="muted">Lo marcado queda guardado en el teléfono y puedes continuar después.</p>
+      <div class="fila"><button class="boton" type="button" id="pausar-s">Salir y continuar después</button></div>
+      <button class="enlace" type="button" id="descartar">Descartar la sesión</button>`, h => {
+      h.querySelector('#pausar-s').onclick = () => { cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
+      h.querySelector('#descartar').onclick = () => { app.local.sesion = null; guardarLocal(); cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
+    });
+  };
+  raiz.querySelectorAll('[data-salto]').forEach(b => b.onclick = () => { const i = +b.dataset.salto; est.hechas[i] = !est.hechas[i]; guardar(); render(); });
+  const nivelSel = $('#nivel');
+  if (nivelSel) nivelSel.onchange = () => {
+    est.nivel = +nivelSel.value;
+    app.local.niveles = Object.assign({}, app.local.niveles, { [paso.ejId]: est.nivel });
+    est.reps = est.reps.map(() => ej.reps[0]);
+    guardar(); render();
+  };
+  const kg = $('#kg');
+  if (kg) kg.onchange = () => { est.kg = kg.value; app.local.kg = Object.assign({}, app.local.kg, { [paso.ejId]: kg.value }); guardar(); };
+  const subir = $('#subir');
+  if (subir) subir.onclick = () => { est.nivel++; app.local.niveles = Object.assign({}, app.local.niveles, { [paso.ejId]: est.nivel }); est.reps = est.reps.map(() => ej.reps[0]); guardar(); render(); };
+  const check = $('#check');
+  if (check) check.onclick = () => { est.check = !est.check; guardar(); if (est.check) ir(ses.paso + 1); else render(); };
+  raiz.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => { const i = +b.dataset.menos; est.reps[i] = Math.max(0, est.reps[i] - 1); guardar(); render(); });
+  raiz.querySelectorAll('[data-mas]').forEach(b => b.onclick = () => { const i = +b.dataset.mas; est.reps[i] = est.reps[i] + 1; guardar(); render(); });
+  raiz.querySelectorAll('[data-rir]').forEach(b => b.onclick = () => { est.rir = +b.dataset.rir; guardar(); render(); });
+  raiz.querySelectorAll('[data-hecha]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.hecha;
+    est.hechas[i] = !est.hechas[i];
+    guardar();
+    if (!est.hechas[i]) { render(); return; }
+    // Superserie: pasa al par si va atrasado; si ambos van parejos, descanso.
+    if (paso.par) {
+      const par = ses.ej[paso.par];
+      const hechasEste = est.hechas.filter(Boolean).length, hechasPar = par.hechas.filter(Boolean).length;
+      const idxPar = pasos.findIndex(x => x.ejId === paso.par);
+      if (hechasPar < hechasEste) { ses.paso = idxPar; guardar(); window.scrollTo(0, 0); render(); return; }
+      const quedan = hechasEste < est.series;
+      if (quedan) { const primero = Math.min(ses.paso, idxPar); ses.paso = primero; guardar(); iniciarDescanso(ejercicioDe(pasos[primero].ejId).nombre + ' · serie ' + (hechasEste + 1)); return; }
+      ses.paso = Math.max(ses.paso, idxPar) + 1; guardar(); iniciarDescanso('Siguiente bloque'); return;
+    }
+    const quedan = est.hechas.filter(Boolean).length < est.series;
+    if (quedan) iniciarDescanso(ej.nombre + ' · serie ' + (est.hechas.filter(Boolean).length + 1));
+    else render();
+  });
+}
+
+function iniciarDescanso(sigue) {
+  const total = app.local.descanso || 90;
+  let fin = Date.now() + total * 1000;
+  const capa = document.createElement('div');
+  capa.className = 'descanso';
+  capa.innerHTML = `<span class="etiqueta" style="color:#D9D3C2">Descanso</span><div class="reloj" id="reloj">${mmss(total)}</div><p>Sigue: ${esc(sigue)}</p>
+    <div class="fila" style="width:100%;max-width:340px"><button class="boton claro" type="button" id="mas15">+15 s</button><button class="boton claro" type="button" id="saltar">Saltar</button></div>`;
+  document.body.appendChild(capa);
+  let sonado = false;
+  const cerrar = () => { clearInterval(t); capa.remove(); render(); };
+  const t = setInterval(() => {
+    const quedan = (fin - Date.now()) / 1000; // con la hora real: no se desfasa si la app se pausa
+    capa.querySelector('#reloj').textContent = quedan > 0 ? mmss(quedan) : '¡Vamos!';
+    if (quedan <= 0 && !sonado) { sonado = true; capa.classList.add('fin'); sonar(); setTimeout(cerrar, 2500); }
+  }, 250);
+  capa.querySelector('#mas15').onclick = () => { fin += 15000; };
+  capa.querySelector('#saltar').onclick = cerrar;
+}
+
+function pantallaCierreFuerza(raiz, ses, cabeza) {
+  const pasos = pasosSesion(ses.letra, ses.minima).filter(x => !x.cierre);
+  const nEj = pasos.filter(x => { const e = ses.ej[x.ejId]; return x.ejId === 'saltos' ? e.hechas.some(Boolean) : (e.check || e.hechas.some(Boolean)); }).length;
+  const min = Math.round((Date.now() - ses.inicio) / 60000);
+  raiz.innerHTML = `${cabeza}
+    <h1>Cierre</h1>
+    <section class="tarjeta">
+      <div class="fila entre"><span>Movilidad post-sesión · muñecas y torácica · 5 min</span><button type="button" class="marcar ${ses.movPost ? 'si' : ''}" id="movpost" aria-label="Movilidad hecha">✓</button></div>
+    </section>
+    <section class="tarjeta">
+      <span>¿Molestia?</span>
+      <div class="segmento"><button type="button" data-mol="No" class="${ses.molestia === 'No' ? 'si' : ''}">No</button><button type="button" data-mol="Sí" class="${ses.molestia === 'Sí' ? 'si' : ''}">Sí</button></div>
+      ${ses.molestia === 'Sí' ? `<input type="text" id="zona" placeholder="¿Dónde? (rodilla, hombro…)" value="${esc(ses.zona)}">` : ''}
+    </section>
+    <section class="tarjeta">
+      <p>${nEj} de ${pasos.length} ejercicios · ${min} min</p>
+      <div class="segmento"><button type="button" data-cuando="hoy" class="${ses.cuando === 'hoy' ? 'si' : ''}">Hoy</button><button type="button" data-cuando="ayer" class="${ses.cuando === 'ayer' ? 'si' : ''}">Ayer</button></div>
+      <button class="boton" type="button" id="guardar">Guardar</button>
+    </section>
+    <button class="volver" type="button" id="volver-ej">‹ Volver a los ejercicios</button>`;
+  const g = () => { app.local.sesion = ses; guardarLocal(); };
+  $('#movpost').onclick = () => { ses.movPost = !ses.movPost; g(); render(); };
+  raiz.querySelectorAll('[data-mol]').forEach(b => b.onclick = () => { ses.molestia = b.dataset.mol; g(); render(); });
+  raiz.querySelectorAll('[data-cuando]').forEach(b => b.onclick = () => { ses.cuando = b.dataset.cuando; g(); render(); });
+  const zona = $('#zona'); if (zona) zona.onchange = () => { ses.zona = zona.value; g(); };
+  $('#volver-ej').onclick = () => { ses.paso = pasos.length - 1; g(); render(); };
+  $('#guardar').onclick = () => guardarFuerza(ses, min);
+}
+
+function guardarFuerza(ses, min) {
+  const fecha = ses.cuando === 'ayer' ? ayerIso() : ses.fecha;
+  const pasos = pasosSesion(ses.letra, ses.minima).filter(x => !x.cierre);
+  const ejercicios = [];
+  pasos.forEach(x => {
+    const e = ses.ej[x.ejId], ej = ejercicioDe(x.ejId);
+    if (x.ejId === 'saltos') { const n = e.hechas.filter(Boolean).length; if (n) ejercicios.push({ ejercicio: 'Saltos', nivel: e.variante, series: n, reps: '', notas: '' }); return; }
+    const nivel = ej.escalera[e.nivel].nivel + (e.kg ? ' · ' + e.kg + ' kg' : '');
+    if (ej.registro === 'check') { if (e.check) ejercicios.push({ ejercicio: ej.nombre, nivel, series: e.series, reps: ej.reps.join('-'), notas: 'check' }); return; }
+    const hechas = e.reps.filter((_, i) => e.hechas[i]);
+    if (hechas.length) ejercicios.push({ ejercicio: ej.nombre, nivel, series: hechas.length, reps: hechas.join(', '), rir: e.rir });
+  });
+  const notas = ses.molestia === 'Sí' ? 'Molestia: ' + (ses.zona || 'sí') : '';
+  const ids = [];
+  if (ejercicios.length) ids.push(encolar({ tipo: 'fuerza', fecha, sesion: ses.letra, ejercicios }));
+  ids.push(encolar({ tipo: 'sesion', fecha, ambito: 'Fuerza', detalle: 'Fuerza ' + ses.letra, version: ses.minima ? 'Mínima' : 'Completa', minutos: min, notas }));
+  if (ses.movPost) ids.push(encolar({ tipo: 'sesion', fecha, ambito: 'Movilidad', detalle: 'muñecas y torácica', version: 'Completa', minutos: 5 }));
+  app.local.sesion = null; guardarLocal();
+  mantenerPantalla(false);
+  location.hash = '#/';
+  avisoBreve('Sesión guardada', { texto: 'Deshacer', hacer: () => { ids.forEach(deshacer); render(); } });
+}
+
+// ---------- Running
+
+function pantallaRunning(raiz) {
+  const ahora = new Date();
+  const p = planDelDia(ahora);
+  const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(ahora);
+  const hoy = hoyIso();
+  const carreras = (app.estado && app.estado.carrerasSemana) || [];
+  const linea = [1, 3, 5].map(i => {
+    const f = new Date(lunes); f.setDate(f.getDate() + i);
+    const iso = isoLocal(f), pd = planDelDia(f);
+    const c = carreras.find(x => x.fecha === iso);
+    const v = estadoDia('Running', iso);
+    const marca = v === 'hecho' ? '●' : v === 'minima' ? '◐' : iso === hoy ? '◎' : '○';
+    const det = c && c.minutos ? ` · ${c.minutos} min${c.km ? ' · ' + String(c.km).replace('.', ',') + ' km' : ''}` : '';
+    const esf = c && c.esfuerzo ? ` · esfuerzo ${c.esfuerzo}` : '';
+    return `<div><span>${marca} ${DIAS_NOMBRE[i]} · ${esc(pd.titulo)}${det}${esf}</span></div>`;
+  }).join('');
+
+  const r = app.rutina.running.esfuerzo_plan;
+  const tipoHoy = p.tipo === 'carrera' ? p.carrera : 'Extra';
+  const borr = app.local.carrera && app.local.carrera.fecha === hoy ? app.local.carrera : null;
+  const minima = esMinimaHoy();
+  const st = borr || { fecha: hoy, version: minima ? 'Mínima' : 'Completa', tipo: tipoHoy, esfuerzo: null, molestia: 'No', zona: '', cuando: 'hoy' };
+  const planE = r[st.version === 'Mínima' ? 'Mínima' : st.tipo] || r.Suave;
+  if (st.esfuerzo === null) st.esfuerzo = planE.valor;
+  const yaHoy = hechoHoy('Running');
+  const franjaIzq = ((planE.rango[0] - 1) / 9) * 100, franjaAncho = ((planE.rango[1] - planE.rango[0]) / 9) * 100;
+
+  raiz.innerHTML = `
+    <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
+    <h1>Running</h1>
+    <p class="muted chico">Semana ${Math.max(1, p.semana)} · minutos, km y ritmo llegan el domingo desde Nike Run Club</p>
+    <section class="tarjeta"><div class="lista-linea">${linea}</div></section>
+    <section class="tarjeta">
+      <span class="etiqueta">Registrar la carrera${p.tipo === 'carrera' ? ' de hoy · ' + esc(p.carrera) : ''}</span>
+      ${yaHoy ? '<p class="chico muted">Ya registraste una carrera hoy. Si fue otra, puedes sumarla.</p>' : ''}
+      ${p.tipo !== 'carrera' ? `<div class="segmento">${['Suave', 'Larga', 'Intervalos', 'Extra'].map(t => `<button type="button" data-tipo="${t}" class="${st.tipo === t ? 'si' : ''}">${t}</button>`).join('')}</div>` : ''}
+      <div class="segmento"><button type="button" data-ver="Completa" class="${st.version === 'Completa' ? 'si' : ''}">Completa</button><button type="button" data-ver="Mínima" class="${st.version === 'Mínima' ? 'si' : ''}">Mínima</button></div>
+      <div class="fila entre"><span>Esfuerzo</span><span class="chico muted">plan: ${planE.valor}</span></div>
+      <div class="esfuerzo">
+        <div class="franja" style="left:calc((100% - 34px) * ${franjaIzq / 100});width:calc((100% - 34px) * ${franjaAncho / 100} + 34px)"></div>
+        <input type="range" min="1" max="10" step="1" value="${st.esfuerzo}" id="esf" aria-label="Esfuerzo de 1 a 10">
+        <div class="numeros">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<span>${n}</span>`).join('')}</div>
+      </div>
+      <p id="esf-txt"><strong>${st.esfuerzo}</strong> · ${esc(ESFUERZO_TEXTO[st.esfuerzo])}</p>
+      <span>¿Molestia?</span>
+      <div class="segmento"><button type="button" data-mol="No" class="${st.molestia === 'No' ? 'si' : ''}">No</button><button type="button" data-mol="Sí" class="${st.molestia === 'Sí' ? 'si' : ''}">Sí</button></div>
+      ${st.molestia === 'Sí' ? `<input type="text" id="zona" placeholder="¿Dónde?" value="${esc(st.zona)}">` : ''}
+      <div class="segmento"><button type="button" data-cuando="hoy" class="${st.cuando === 'hoy' ? 'si' : ''}">Hoy</button><button type="button" data-cuando="ayer" class="${st.cuando === 'ayer' ? 'si' : ''}">Ayer</button></div>
+      <button class="boton" type="button" id="guardar">Guardar</button>
+    </section>
+    ${p.tipo === 'carrera' && p.carrera === 'Intervalos' ? `<p class="chico muted">${esc(app.rutina.running.intervalos)}</p>` : ''}
+    <p class="estado-red" id="estado-red"></p>`;
+
+  const g = () => { app.local.carrera = st; guardarLocal(); };
+  const esf = $('#esf');
+  esf.oninput = () => { st.esfuerzo = +esf.value; $('#esf-txt').innerHTML = `<strong>${st.esfuerzo}</strong> · ${esc(ESFUERZO_TEXTO[st.esfuerzo])}`; g(); };
+  raiz.querySelectorAll('[data-tipo]').forEach(b => b.onclick = () => { st.tipo = b.dataset.tipo; st.esfuerzo = null; g(); render(); });
+  raiz.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => { st.version = b.dataset.ver; st.esfuerzo = null; g(); render(); });
+  raiz.querySelectorAll('[data-mol]').forEach(b => b.onclick = () => { st.molestia = b.dataset.mol; g(); render(); });
+  raiz.querySelectorAll('[data-cuando]').forEach(b => b.onclick = () => { st.cuando = b.dataset.cuando; g(); render(); });
+  const zona = $('#zona'); if (zona) zona.onchange = () => { st.zona = zona.value; g(); };
+  $('#guardar').onclick = () => {
+    const fecha = st.cuando === 'ayer' ? ayerIso() : hoy;
+    const tipo = st.cuando === 'ayer' && p.tipo === 'carrera' ? planDelDia(desdeIso(fecha)).carrera || st.tipo : st.tipo;
+    const id = encolar({ tipo: 'carrera_app', fecha, tipo_plan: tipo, version: st.version, esfuerzo: st.esfuerzo, molestia: st.molestia, zona: st.zona });
+    app.local.carrera = null; guardarLocal();
+    location.hash = '#/';
+    avisoBreve('Carrera registrada', { texto: 'Deshacer', hacer: () => { deshacer(id); render(); } });
+  };
+}
+
+// ---------- Movilidad
+
+function minutosPorZona() {
+  const zonas = {};
+  const mov = (app.estado && app.estado.movilidadSemana) || [];
+  const lunes = app.estado ? app.estado.lunes : isoLocal(lunesDe(new Date()));
+  const sumar = (detalle, min) => {
+    if (/muñeca/i.test(detalle) && /tor/i.test(detalle)) { zonas['muñecas'] = (zonas['muñecas'] || 0) + 2; zonas['toracica'] = (zonas['toracica'] || 0) + 3; return; }
+    zonas[detalle] = (zonas[detalle] || 0) + (min || 0);
+  };
+  mov.forEach(m => sumar(m.detalle, m.minutos));
+  (app.local.hechos || []).filter(h => h.ambito === 'Movilidad' && h.fecha >= lunes && !mov.some(m => m.fecha === h.fecha && m.detalle === h.detalle && m.minutos === h.minutos)).forEach(h => sumar(h.detalle, h.minutos));
+  return zonas;
+}
+
+function diaZonaMasAtrasada() {
+  const zonas = minutosPorZona();
+  const dias = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  return dias.slice().sort((a, b) => (zonas[app.rutina.movilidad.zonas_por_dia[a].zona] || 0) - (zonas[app.rutina.movilidad.zonas_por_dia[b].zona] || 0))[0];
+}
+
+function pantallaMovilidad(raiz) {
+  const ahora = new Date();
+  const p = planDelDia(ahora);
+  const hoy = hoyIso();
+  const vz = app.local.verZona && app.local.verZona.fecha === hoy ? app.local.verZona.dia : null;
+  if (p.tipo === 'domingo' && !vz) { pantallaDomingo(raiz, p); return; }
+  const dia = vz || DIAS[p.dia - 1];
+  const zona = app.rutina.movilidad.zonas_por_dia[dia === 'domingo' ? 'lunes' : dia];
+  let m = app.local.movilidad;
+  if (!m || m.fecha !== hoy) { m = app.local.movilidad = { fecha: hoy, segundos: 0, corriendo: null, completa: false }; guardarLocal(); }
+  const total = () => m.segundos + (m.corriendo ? (Date.now() - m.corriendo) / 1000 : 0);
+  const meta = app.rutina.movilidad.meta_diaria_min * 60;
+  const zonas = minutosPorZona();
+  const nombres = { hombros: 'Hombros', flexor_cadera: 'Flexor de cadera', aductores: 'Aductores', tobillo: 'Tobillo', toracica: 'Torácica', isquios_cadera: 'Isquios y cadera', 'muñecas': 'Muñecas' };
+  const barras = Object.keys(nombres).map(k => {
+    const v = zonas[k] || 0;
+    return `<div><span style="width:130px">${nombres[k]}</span><span class="barra"><span style="width:${Math.min(100, v * 10)}%"></span></span><span class="muted chico" style="width:44px;text-align:right">${Math.round(v)} min</span></div>`;
+  }).join('');
+  const atrasadas = Object.keys(nombres).filter(k => k !== 'muñecas').sort((a, b) => (zonas[a] || 0) - (zonas[b] || 0)).slice(0, 2).map(k => nombres[k]);
+
+  raiz.innerHTML = `
+    <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
+    <span class="etiqueta">${p.tipo === 'domingo' ? 'Zona extra' : DIAS_NOMBRE[p.dia - 1] + ' · estiramiento del día'}</span>
+    <h1>${esc(zona.nombre.split(':')[0])}</h1>
+    <p class="muted">${esc(zona.nombre.split(':').slice(1).join(':').trim() || zona.nombre)}</p>
+    ${bloqueVideo(zona.video, zona.nombre)}
+    <section class="tarjeta">
+      <span class="etiqueta">Estira y activa</span>
+      <p>1 · 60-90 s pasivo</p><p>2 · 2-3 contracciones de 5-10 s empujando en la posición final</p><p>3 · ${esc(zona.cierre || '')}</p>
+    </section>
+    <section class="tarjeta">
+      <div class="fila entre"><span>Hoy: <span id="mov-t">${mmss(total())}</span> de ${mmss(meta)}</span>${m.completa ? '<span class="muted">✓ del día</span>' : ''}</div>
+      <div class="barra"><span id="mov-b" style="width:${Math.min(100, total() / meta * 100)}%"></span></div>
+      <button class="boton" type="button" id="mov-boton">${m.corriendo ? 'Pausar bloque' : '▶ Iniciar bloque'}</button>
+      <p class="chico muted">Bloques sueltos durante el día. Al llegar a 5 min se marca la movilidad del día.</p>
+    </section>
+    <section><span class="etiqueta">Minutos por zona esta semana · meta ~10</span><div class="lista-linea" style="margin-top:6px">${barras}</div></section>
+    <p class="chico muted">Mínima: 5 min en tus 2 zonas más atrasadas (${esc(atrasadas.join(' y '))}).</p>
+    <p class="estado-red" id="estado-red"></p>`;
+  activarVideos(raiz);
+
+  const zonaId = zona.zona;
+  $('#mov-boton').onclick = () => {
+    if (m.corriendo) {
+      const seg = (Date.now() - m.corriendo) / 1000;
+      m.segundos += seg; m.corriendo = null;
+      const minutos = Math.max(1, Math.round(seg / 60));
+      const llega = !m.completa && m.segundos >= meta;
+      if (llega) m.completa = true;
+      encolar({ tipo: 'sesion', fecha: hoy, ambito: 'Movilidad', detalle: zonaId, version: llega ? (esMinimaHoy() ? 'Mínima' : 'Completa') : 'Parcial', minutos });
+      mantenerPantalla(false);
+      if (llega) avisoBreve('Movilidad del día ✓');
+    } else {
+      m.corriendo = Date.now();
+      mantenerPantalla(true);
+    }
+    guardarLocal(); render();
+  };
+  if (m.corriendo) app.timers.push(setInterval(() => {
+    const t = $('#mov-t'), b = $('#mov-b');
+    if (t) t.textContent = mmss(total());
+    if (b) b.style.width = Math.min(100, total() / meta * 100) + '%';
+  }, 1000));
+}
+
+function pantallaDomingo(raiz, p) {
+  const hoy = hoyIso();
+  let d = app.local.domingo;
+  if (!d || d.fecha !== hoy) { d = app.local.domingo = { fecha: hoy, inicio: null, yin: false, activa: false, finActiva: null, activaHecha: false }; guardarLocal(); }
+  const yin = app.rutina.movilidad.domingo.yin[p.yin];
+  const act = app.rutina.movilidad.domingo.movilidad_activa;
+  const crono = () => d.inicio ? mmss((Date.now() - d.inicio) / 1000) : '0:00';
+  const restante = () => d.finActiva ? mmss((d.finActiva - Date.now()) / 1000) : mmss(act.min * 60);
+  const yaHecha = hechoHoy('Movilidad');
+
+  raiz.innerHTML = `
+    <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
+    <span class="etiqueta">Domingo</span>
+    <div class="fila entre"><h1>Yin + movilidad activa</h1><span id="d-crono" style="font-size:18px">${crono()}</span></div>
+    ${yaHecha ? '<p class="tarjeta">Ya registraste la sesión de hoy ✓</p>' : ''}
+    <section class="tarjeta">
+      <span class="etiqueta">Bloque 1 · ${esc(yin.min)} min</span>
+      <h3>${esc(yin.nombre)}</h3>
+      ${bloqueVideo(yin.video, yin.nombre)}
+      ${yin.alternativa_es ? `<a class="chico" href="${esc(yin.alternativa_es.video)}" target="_blank" rel="noopener">Alternativa en español: ${esc(yin.alternativa_es.nombre)}</a>` : ''}
+      <button type="button" class="boton ${d.yin ? '' : 'claro'}" id="d-yin">${d.yin ? 'Yin hecho ✓' : 'Marcar yin hecho'}</button>
+    </section>
+    <section class="tarjeta">
+      <span class="etiqueta">Bloque 2 · movilidad activa · ${act.min} min</span>
+      ${act.ejercicios.map(e => `<div class="fila entre"><span>${esc(e.nombre)}<br><span class="chico muted">${esc(e.dosis)}</span></span><button type="button" class="enlace" data-video-link="${esc(e.video)}">▶</button></div>`).join('')}
+      <div class="fila entre"><span id="d-rest" style="font-size:22px;font-family:var(--serif)">${restante()}</span><button class="boton chico" type="button" id="d-timer">${d.finActiva ? 'Reiniciar' : '▶ Iniciar 10 min'}</button></div>
+      <button type="button" class="boton ${d.activaHecha ? '' : 'claro'}" id="d-act">${d.activaHecha ? 'Movilidad activa hecha ✓' : 'Marcar movilidad activa'}</button>
+    </section>
+    <div class="fila"><button class="boton" type="button" id="d-ini">${d.inicio ? 'Guardar sesión' : 'Iniciar sesión'}</button></div>
+    <button class="enlace" type="button" id="d-min">Cansado: versión mínima (5 min en 2 zonas)</button>
+    <p class="estado-red" id="estado-red"></p>`;
+  activarVideos(raiz);
+  raiz.querySelectorAll('[data-video-link]').forEach(b => b.onclick = () => window.open(b.dataset.videoLink, '_blank'));
+  const g = () => { app.local.domingo = d; guardarLocal(); };
+  $('#d-yin').onclick = () => { d.yin = !d.yin; if (!d.inicio) d.inicio = Date.now(); g(); render(); };
+  $('#d-act').onclick = () => { d.activaHecha = !d.activaHecha; g(); render(); };
+  $('#d-timer').onclick = () => { prepararSonido(); d.finActiva = Date.now() + act.min * 60000; d.sonado = false; if (!d.inicio) d.inicio = Date.now(); mantenerPantalla(true); g(); render(); };
+  $('#d-min').onclick = () => { app.local.minima = hoyIso(); app.local.verZona = { fecha: hoyIso(), dia: diaZonaMasAtrasada() }; guardarLocal(); render(); };
+  $('#d-ini').onclick = () => {
+    if (!d.inicio) { d.inicio = Date.now(); prepararSonido(); mantenerPantalla(true); g(); render(); return; }
+    const minutos = Math.round((Date.now() - d.inicio) / 60000);
+    const completa = d.yin && d.activaHecha;
+    const id = encolar({ tipo: 'sesion', fecha: hoy, ambito: 'Movilidad', detalle: 'yin ' + p.yin + ' + movilidad activa', version: completa ? 'Completa' : (d.yin || d.activaHecha ? 'Mínima' : 'Parcial'), minutos, notas: completa ? '' : (d.yin ? 'solo yin' : d.activaHecha ? 'solo movilidad activa' : '') });
+    app.local.domingo = null; guardarLocal(); mantenerPantalla(false);
+    location.hash = '#/';
+    avisoBreve('Sesión de domingo guardada', { texto: 'Deshacer', hacer: () => { deshacer(id); render(); } });
+  };
+  app.timers.push(setInterval(() => {
+    const c = $('#d-crono'); if (c) c.textContent = crono();
+    const r = $('#d-rest');
+    if (r && d.finActiva) {
+      const q = (d.finActiva - Date.now()) / 1000;
+      r.textContent = q > 0 ? mmss(q) : 'Listo';
+      if (q <= 0 && !d.sonado) { d.sonado = true; g(); sonar(); }
+    }
+  }, 1000));
+}
+
+// ---------- Meditación y Nutrición (v0.2)
+
+function pantallaMeditacion(raiz) {
+  const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(new Date());
+  const puntos = DIAS_CORTOS.map((d, i) => { const f = new Date(lunes); f.setDate(f.getDate() + i); const v = estadoDia('Meditación', isoLocal(f)); return `<span style="display:flex;flex-direction:column;align-items:center;gap:4px"><span class="punto ${v === 'hecho' ? 'hecho' : v === 'minima' ? 'minima' : ''}"></span><span class="chico muted">${d}</span></span>`; }).join('');
+  raiz.innerHTML = `
+    <span class="etiqueta" style="margin-top:24px">Meditación</span>
+    <p class="serif-it muted" style="font-size:20px;margin-top:40px;text-align:center">Llega sola desde Salud.</p>
+    <div class="fila" style="justify-content:space-between;margin-top:40px">${puntos}</div>
+    <p class="chico muted" style="text-align:center;margin-top:24px">La ilustración con una flor por día llega en la v0.2.</p>`;
+}
+
+function pantallaNutricion(raiz) {
+  raiz.innerHTML = `
+    <h1 style="margin-top:12px">Nutrición</h1>
+    <section class="tarjeta"><p>Los contadores y los 8 chequeos llegan en la v0.2.</p><p class="muted">Mientras tanto, cuéntame en el chat lo que comiste y lo anoto en la planilla.</p></section>`;
+}
+
+// ------------------------------------------------------------ arranque
+
+async function arrancar() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  try {
+    const r = await fetch('data/rutina.json', { cache: 'no-cache' });
+    app.rutina = await r.json();
+  } catch (e) {
+    document.getElementById('app').innerHTML = '<p>No pude cargar la rutina. Revisa la conexión y vuelve a abrir.</p>';
+    return;
+  }
+  render();
+  cargarEstado();
+  enviarCola();
+  window.addEventListener('online', () => { app.red = 'ok'; enviarCola(); cargarEstado(); });
+  window.addEventListener('offline', () => { app.red = 'sin-conexion'; pintarRed(); });
+  setInterval(() => { if (app.cola.length) enviarCola(); }, 60000);
+}
+
+arrancar();

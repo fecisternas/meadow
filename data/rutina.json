@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "actualizado": "2026-11-29",
+  "actualizado": "2026-12-13",
   "fuente": "Doc 'Rutina de fuerza, cardio y movilidad' (https://claude.ai/artifact/WWMNdT72rc6ZtpCV35ke2B)",
 
   "reglas": {
@@ -54,6 +54,7 @@
     "A": {
       "nombre": "Fuerza A", "dia": "lunes",
       "enfoque": "Piernas pesadas + tirón vertical y empuje horizontal",
+      "definicion": "Cuerpo completo · foco en piernas",
       "duracion_min": "55-60",
       "bloques": [
         { "id": "A0", "tipo": "saltos", "ejercicios": ["saltos"] },
@@ -65,16 +66,18 @@
     "B": {
       "nombre": "Fuerza B", "dia": "miércoles",
       "enfoque": "Hinge + tirón horizontal y empuje vertical",
+      "definicion": "Cuerpo completo · foco en cadera y espalda",
       "duracion_min": "55-60",
       "bloques": [
         { "id": "A", "tipo": "superserie", "ejercicios": ["remo_anillas", "pike"] },
         { "id": "B", "tipo": "superserie", "ejercicios": ["rdl", "cosaca"] },
-        { "id": "C", "tipo": "circuito", "ejercicios": ["elevacion_lateral", "dead_hang", "suitcase", "cuello", "pantorrilla_flectada"] }
+        { "id": "C", "tipo": "circuito", "ejercicios": ["elevacion_lateral", "dead_hang", "cuello", "suitcase", "pantorrilla_flectada"] }
       ]
     },
     "C": {
       "nombre": "Fuerza C", "dia": "viernes",
       "enfoque": "Tren superior + piernas livianas (para llegar fresco a la larga)",
+      "definicion": "Cuerpo completo · foco en tren superior",
       "duracion_min": "50",
       "bloques": [
         { "id": "A", "tipo": "superserie", "ejercicios": ["chin_up", "fondos"] },

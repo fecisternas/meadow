@@ -1,10 +1,10 @@
-/* Meadow · v0.1 · Jardín + Entreno
+/* Meadow · v0.1.2 · Jardín + Entreno
  * App web sin dependencias. Lee y escribe en la planilla a través del Apps Script.
  * La dirección del Apps Script y la clave viven solo en este teléfono (localStorage).
  */
 'use strict';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const INICIO_PLAN_POR_DEFECTO = '2026-11-30';
 const DIAS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const DIAS_CORTOS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -12,6 +12,12 @@ const DIAS_NOMBRE = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sáb
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const SESION_POR_DIA = { 1: 'A', 3: 'B', 5: 'C' }; // lunes, miércoles, viernes
 const ESFUERZO_TEXTO = { 1: 'Muy suave', 2: 'Muy suave', 3: 'Suave, frases largas', 4: 'Suave, frases largas', 5: 'Moderado, frases cortas', 6: 'Moderado, frases cortas', 7: 'Exigente', 8: 'Muy duro', 9: 'Casi máximo', 10: 'Máximo' };
+// "Mi plan": los docs del plan y la planilla (se abren en Safari)
+const ENLACES = {
+  rutina: { nombre: 'Rutina de fuerza, cardio y movilidad', url: 'https://claude.ai/artifact/WWMNdT72rc6ZtpCV35ke2B' },
+  alimentacion: { nombre: 'Alimentación vegana para entrenar', url: 'https://claude.ai/artifact/Ck55X42q8KZPq5bbr291b5' },
+  planilla: { nombre: 'Planilla Meadow', url: 'https://docs.google.com/spreadsheets/d/1FxmbEeRa_urSJRno_NwqNx1YFIRBj4wAEBz8P4kfMM0/edit' },
+};
 const NUTRI_DIA = {
   fuerza: 'Proteína: 25-40 g a 2-3 h de la sesión',
   larga: 'Carbohidrato 1-3 h antes · cereales hasta 6',
@@ -79,7 +85,7 @@ function planDelDia(d) {
   } else if (dia === 2) {
     Object.assign(p, { tipo: 'carrera', carrera: 'Suave', titulo: semana >= 11 ? 'Carrera suave 30 min + 4-6 aceleraciones' : 'Carrera suave 25-30 min', detalle: 'Ritmo de conversación' });
   } else if (dia === 4) {
-    if ((semana - 1) % 8 === 0) Object.assign(p, { tipo: 'carrera', carrera: 'Prueba 3 km', titulo: 'Prueba 3 km', detalle: 'Antes, 10 min suaves' });
+    if ((semana - 1) % 8 === 0) Object.assign(p, { tipo: 'carrera', carrera: 'Prueba 3 km', titulo: 'Prueba 3 km', detalle: '10 min suaves + 3 km a esfuerzo 8-9 + 5 min de vuelta a la calma' });
     else if (semana >= 5) Object.assign(p, { tipo: 'carrera', carrera: 'Intervalos', titulo: 'Intervalos 4 × 4 min', detalle: '10 min suave → 4 × 4 min fuerte con 3 min suave → 5 min calma', nutri: NUTRI_DIA.intervalos });
     else Object.assign(p, { tipo: 'carrera', carrera: 'Suave', titulo: 'Carrera suave 25-30 min' + (semana <= 2 ? ' (opcional)' : ''), detalle: 'Ritmo de conversación' });
   } else if (dia === 6) {
@@ -91,6 +97,15 @@ function planDelDia(d) {
   }
   if (dia === 4 && (semana - 1) % 4 === 0) p.pruebaMovilidad = true;
   return p;
+}
+
+/** Semana de pruebas (1, 9, 17…): aviso de lunes a jueves. */
+function avisoPrueba(d) {
+  const p = planDelDia(d);
+  if (p.antesDelPlan || (p.semana - 1) % 8 !== 0 || p.dia > 4) return null;
+  if (p.dia === 4) return { texto: 'Hoy toca la prueba de 3 km: 10 min suaves, 3 km a esfuerzo 8-9 y 5 min de vuelta a la calma. Al registrar la carrera, anota el tiempo.' };
+  if (p.dia === 3) return { texto: 'Mañana toca la prueba de 3 km. Duerme bien y llega descansado.' };
+  return { texto: 'Semana de pruebas: el jueves toca la prueba de 3 km' + (p.dia === 1 ? ' (y hoy, las pruebas de fuerza).' : '.') };
 }
 
 function esMinimaHoy() { return app.local.minima === hoyIso(); }
@@ -145,6 +160,13 @@ function marcarLocal(item) {
   if (item.tipo === 'sesion' || item.tipo === 'carrera_app') {
     const ambito = item.tipo === 'carrera_app' ? 'Running' : item.ambito;
     app.local.hechos.push({ fecha: f, ambito, version: item.version || 'Completa', detalle: item.detalle || '', minutos: item.minutos || 0, id: item.id, creado: Date.now() });
+  }
+  if (item.tipo === 'meditacion' && item.fuente === 'Manual') {
+    const plan = app.estado && app.estado.planMeditacion; // por ahora: 15 min completa, 5 mínima (Plan C5:C6)
+    const completa = (plan && plan.completa) || 15, minima = (plan && plan.minima) || 5;
+    const previos = (app.local.hechos || []).filter(h => h.ambito === 'Meditación' && h.fecha === f).reduce((s, h) => s + (h.minutos || 0), 0);
+    const total = previos + (item.minutos || 0);
+    app.local.hechos.push({ fecha: f, ambito: 'Meditación', version: total >= completa ? 'Completa' : total >= minima ? 'Mínima' : 'Parcial', detalle: 'Manual', minutos: item.minutos, manual: true, id: item.id, creado: Date.now() });
   }
   if (item.tipo === 'deshacer') app.local.hechos = app.local.hechos.filter(h => h.id !== item.objetivo);
   guardarLocal();
@@ -257,7 +279,7 @@ async function mantenerPantalla(activar) {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    if (app.local.sesion || (app.local.movilidad && app.local.movilidad.corriendo)) mantenerPantalla(true);
+    if (app.local.sesion || bloqueCorriendo()) mantenerPantalla(true);
     if (Date.now() - app.estadoHora > 60000) cargarEstado();
     enviarCola();
   }
@@ -281,6 +303,13 @@ function sonar() {
 }
 
 function rango(r) { return r[0] === r[1] ? String(r[0]) : r[0] + '-' + r[1]; }
+
+// Cronómetro con pausa, guardado en el objeto de la sesión: { inicio, pausadoMs, pausadoDesde }
+function segCrono(o) { if (!o || !o.inicio) return 0; const fin = o.pausadoDesde || Date.now(); return Math.max(0, (fin - o.inicio - (o.pausadoMs || 0)) / 1000); }
+function pausarCrono(o) { if (o && o.inicio && !o.pausadoDesde) o.pausadoDesde = Date.now(); }
+function seguirCrono(o) { if (o && o.pausadoDesde) { o.pausadoMs = (o.pausadoMs || 0) + (Date.now() - o.pausadoDesde); o.pausadoDesde = null; } }
+
+function horaAhora() { const d = new Date(); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
 function mmss(seg) { seg = Math.max(0, Math.round(seg)); return Math.floor(seg / 60) + ':' + String(seg % 60).padStart(2, '0'); }
 
@@ -433,22 +462,37 @@ function pantallaJardin(raiz) {
   const aviso = avisoDelDia();
   const minima = esMinimaHoy();
 
-  let hoyHtml;
-  const etiquetaMin = minima ? ' <span class="chico muted">· versión mínima</span>' : '';
+  // Tarjetas que se tocan enteras: la sesión del día y el estiramiento del día (el domingo, una sola).
+  const tarjeta = (href, etiqueta, titulo, texto, hecha, extra, principal) =>
+    `<a class="tarjeta toque ${hecha ? 'hecha' : ''} ${principal ? 'principal' : ''}" href="${href}">
+      <span class="cuerpo"><span class="etiqueta">${esc(etiqueta)}</span><h2>${titulo}</h2>${texto ? `<span class="chico muted">${esc(texto)}</span>` : ''}${extra || ''}</span>
+      <span class="marca" aria-label="${hecha ? 'Hecho' : 'Abrir'}">${hecha ? '✓' : '›'}</span></a>`;
+  const etiquetaMin = minima ? ' · mínima' : '';
+  let sesionHtml = '';
   if (p.tipo === 'fuerza') {
     const hecho = hechoHoy('Fuerza');
-    hoyHtml = `<h2>${esc(p.titulo)}${p.prueba ? ' + prueba' : ''}${etiquetaMin}</h2><p class="muted chico">${esc(p.detalle)}</p>
-      <div class="fila"><a class="boton" href="#/fuerza">${hecho ? 'Hecha ✓ · ver' : app.local.sesion ? 'Continuar' : 'Empezar'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
+    const s = app.rutina.sesiones[p.letra];
+    const texto = (s.definicion || s.enfoque) + ' · ' + seriesSemana(Math.max(1, p.semana), 3) + ' series';
+    sesionHtml = tarjeta('#/fuerza', 'Hoy · fuerza' + etiquetaMin + (app.local.sesion && !hecho ? ' · en curso' : ''), esc(p.titulo) + (p.prueba ? ' <span class="chico muted">+ pruebas</span>' : ''), texto, hecho, '', true);
   } else if (p.tipo === 'carrera') {
     const hecho = hechoHoy('Running');
-    hoyHtml = `<h2>${esc(p.titulo)}${etiquetaMin}</h2><p class="muted chico">${esc(p.detalle)}</p>
-      <div class="fila"><a class="boton" href="#/running">${hecho ? 'Registrada ✓' : 'Registrar carrera'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
-  } else {
+    sesionHtml = tarjeta('#/running', 'Hoy · running' + etiquetaMin, esc(p.titulo), p.detalle, hecho, '', true);
+  } else if (p.tipo === 'domingo') {
     const hecho = hechoHoy('Movilidad');
-    hoyHtml = `<h2>${esc(p.titulo)}</h2><p class="muted chico">${esc(p.detalle)}</p>
-      <div class="fila"><a class="boton" href="#/movilidad">${hecho ? 'Hecha ✓' : 'Iniciar sesión'}</a>${hecho ? '' : '<button class="boton claro" type="button" id="cuesta">Día cuesta arriba</button>'}</div>`;
+    sesionHtml = tarjeta('#/movilidad', 'Hoy · domingo' + etiquetaMin, esc(p.titulo), p.detalle, hecho, '', true);
   }
-  const estirar = p.zona && p.tipo !== 'domingo' ? 'Estiramiento: ' + p.zona.nombre.split(':')[0] : '';
+  let estiraHtml = '';
+  if (p.zona && p.tipo !== 'domingo') {
+    const st = estadoMovilidad(hoyIso());
+    const pct = Math.min(100, st.seg / META_MOV_SEG * 100);
+    const partes = [Math.floor(st.seg / 60) + ' de 5 min'];
+    if (st.pidePost) partes.push('post-sesión ' + (st.post ? '✓' : 'pendiente'));
+    const extra = `<span class="progreso"><span style="width:${pct}%"></span></span>`;
+    estiraHtml = tarjeta('#/movilidad', 'Estiramiento del día', esc(p.zona.nombre.split(':')[0]), partes.join(' · '), st.hecho, extra, false);
+  }
+  const recos = (app.estado && Array.isArray(app.estado.recomendaciones)) ? app.estado.recomendaciones.filter(r => r && r.texto) : [];
+  const recosHtml = recos.length ? `<section class="tarjeta"><span class="etiqueta">Esta semana</span><div class="recos">${recos.map(r => `<div>${r.ambito ? `<b>${esc(r.ambito)}</b>` : ''}<span>${esc(r.texto)}</span></div>`).join('')}</div></section>` : '';
+  const algoPendiente = (p.tipo === 'fuerza' && !hechoHoy('Fuerza')) || (p.tipo === 'carrera' && !hechoHoy('Running')) || (p.tipo === 'domingo' && !hechoHoy('Movilidad'));
 
   let avisoHtml = '';
   if (aviso && aviso.tipo === 'noche') {
@@ -472,12 +516,12 @@ function pantallaJardin(raiz) {
       </div>
     </section>
     ${avisoHtml}
-    <section class="tarjeta">
-      <span class="etiqueta">Hoy toca</span>
-      ${hoyHtml}
-      <p class="chico muted">${esc([estirar, p.nutri].filter(Boolean).join(' · '))}</p>
-    </section>
-    <div class="fila entre"><button class="enlace" type="button" id="descanso">${est.pausa ? 'Hoy en pausa · quitar' : 'Descanso justificado'}</button><button class="enlace" type="button" id="ajustes">Ajustes</button></div>
+    ${avisoPrueba(ahora) ? `<section class="tarjeta"><span class="etiqueta">Semana de pruebas</span><p>${esc(avisoPrueba(ahora).texto)}</p></section>` : ''}
+    ${sesionHtml}
+    ${estiraHtml}
+    ${recosHtml}
+    <div class="fila entre">${algoPendiente && !minima ? '<button class="enlace" type="button" id="cuesta">Día cuesta arriba</button>' : '<span></span>'}<button class="enlace" type="button" id="descanso">${est.pausa ? 'Hoy en pausa · quitar' : 'Descanso justificado'}</button></div>
+    <div class="fila entre"><span></span><button class="enlace" type="button" id="ajustes">Ajustes</button></div>
     <p class="estado-red" id="estado-red"></p>`;
 
   raiz.querySelectorAll('[data-noche]').forEach(b => b.onclick = () => {
@@ -559,6 +603,74 @@ function hojaDescanso() {
   });
 }
 
+/** Molestia que impidió la sesión: queda en Sesiones como "Parcial" (no cuenta como hecha) para la revisión. */
+function hojaMolestia(ambito) {
+  const pausada = estadoJardin().pausa || (app.local.pausa && app.local.pausa.fecha === hoyIso());
+  abrirHoja(`<span class="etiqueta">Molestia · ${esc(ambito)}</span><h2>Hoy no ${ambito === 'Running' ? 'corrí' : 'entrené'} por una molestia</h2>
+    <p class="muted chico">Queda anotada para la revisión del domingo, sin marcar la sesión como hecha.</p>
+    <input type="text" id="mol-zona" placeholder="¿Dónde? (rodilla derecha, hombro…)">
+    <input type="text" id="mol-nota" placeholder="Nota opcional (desde cuándo, cómo se siente)">
+    ${pausada ? '' : '<label class="fila" style="gap:10px;align-items:center"><input type="checkbox" id="mol-pausa" style="width:auto"> <span>Pausar el jardín hoy (descanso justificado)</span></label>'}
+    <div class="fila"><button class="boton" type="button" id="mol-guardar">Anotar</button><button class="boton claro" type="button" onclick="cerrarHoja()">Volver</button></div>`, h => {
+    h.querySelector('#mol-guardar').onclick = () => {
+      const zona = h.querySelector('#mol-zona').value.trim();
+      if (!zona) { h.querySelector('#mol-zona').focus(); return; }
+      const nota = h.querySelector('#mol-nota').value.trim();
+      const ids = [encolar({ tipo: 'sesion', fecha: hoyIso(), ambito, detalle: 'Molestia · ' + zona, version: 'Parcial', minutos: '', notas: 'No se hizo por molestia' + (nota ? ': ' + nota : '') })];
+      const cp = h.querySelector('#mol-pausa');
+      if (cp && cp.checked) {
+        const id = encolar({ tipo: 'sesion', fecha: hoyIso(), ambito: 'Descanso', detalle: 'Descanso justificado · molestia', version: 'Justificado' });
+        app.local.pausa = { fecha: hoyIso(), id }; ids.push(id); guardarLocal();
+      }
+      cerrarHoja();
+      location.hash = '#/';
+      avisoBreve('Molestia anotada', { texto: 'Deshacer', hacer: () => { ids.forEach(deshacer); if (ids.length > 1) { app.local.pausa = null; guardarLocal(); } render(); } });
+    };
+  });
+}
+
+function listaEnlaces(claves) {
+  return `<div class="lista-linea">${claves.map(k => `<div><a href="${esc(ENLACES[k].url)}" target="_blank" rel="noopener" style="flex:1;text-decoration:none;color:inherit">${esc(ENLACES[k].nombre)}</a><span class="muted">↗</span></div>`).join('')}</div>`;
+}
+
+function hojaMiPlan() {
+  abrirHoja(`<span class="etiqueta">Mi plan</span><h2>El plan completo</h2>
+    <p class="muted chico">Se abren en Safari, en su versión más reciente.</p>
+    ${listaEnlaces(['rutina', 'alimentacion', 'planilla'])}
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
+/** Vista previa de una carrera o del domingo (solo para mirar; no registra nada). */
+function hojaVistaPrevia(iso) {
+  const f = desdeIso(iso);
+  const p = planDelDia(f);
+  const r = app.rutina;
+  let cuerpo = '';
+  if (p.tipo === 'carrera') {
+    const e = r.running.esfuerzo_plan[p.carrera] || r.running.esfuerzo_plan.Suave;
+    const textoEsf = ESFUERZO_TEXTO[e.valor] || '';
+    cuerpo = `<p class="muted">${esc(p.detalle.replace(/^Hoy no/, 'No'))}</p>
+      <div class="lista-linea">
+        <div><span>Esfuerzo del plan</span><span class="muted">${e.valor} · ${esc(textoEsf)} (${e.rango[0]}-${e.rango[1]}${e.maximo ? ', máx. ' + e.maximo : ''})</span></div>
+        ${p.carrera === 'Larga' ? `<div><span>Tope de duración</span><span class="muted">${(app.estado && app.estado.topeLarga) || 30} min</span></div>` : ''}
+        ${p.carrera === 'Prueba 3 km' ? '<div><span>Estructura</span><span class="muted">10 min suaves + 3 km a esfuerzo 8-9 + 5 min de vuelta a la calma</span></div>' : ''}
+        <div><span>Versión mínima</span><span class="muted">${esc(r.running.minima)}</span></div>
+      </div>
+      ${p.carrera === 'Intervalos' ? `<p class="chico">${esc(r.running.intervalos)}</p>` : ''}`;
+  } else if (p.tipo === 'domingo') {
+    const yin = r.movilidad.domingo.yin[p.yin];
+    const act = r.movilidad.domingo.movilidad_activa;
+    cuerpo = `<p class="muted">${esc(p.detalle)}</p>
+      <span class="etiqueta">Bloque 1 · yin · ${esc(yin.min)} min</span>
+      <div class="lista-linea"><div><a href="${esc(yin.video)}" target="_blank" rel="noopener" style="flex:1;text-decoration:none;color:inherit">${esc(yin.nombre)}</a><span class="muted">▶</span></div></div>
+      <span class="etiqueta">Bloque 2 · movilidad activa · ${act.min} min</span>
+      <div class="lista-linea">${act.ejercicios.map(x => `<div><span>${esc(x.nombre)}<br><span class="chico muted">${esc(x.dosis)}</span></span></div>`).join('')}</div>`;
+  }
+  const zona = p.zona && p.tipo !== 'domingo' ? `<span class="etiqueta">Estiramiento del día</span><div class="lista-linea"><div><span>${esc(p.zona.nombre)}<br><span class="chico muted">Cierre: ${esc(p.zona.cierre || '')}</span></span></div></div>` : '';
+  abrirHoja(`<span class="etiqueta">${esc(fechaLarga(f))} · vista previa</span><h2>${esc(p.titulo)}</h2>${cuerpo}${zona}
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
 function hojaAjustes() {
   const desc = app.local.descanso || 90;
   abrirHoja(`<span class="etiqueta">Ajustes</span>
@@ -567,6 +679,8 @@ function hojaAjustes() {
       <div><span>Registros por enviar</span><span class="muted">${app.cola.length}</span></div>
       <div><span>Versión</span><span class="muted">${VERSION}</span></div>
     </div>
+    <span class="etiqueta">Mi plan</span>
+    ${listaEnlaces(['rutina', 'alimentacion', 'planilla'])}
     <label>Dirección del Apps Script<input type="url" id="aj-url" value="${esc(app.config.url)}"></label>
     <label>Clave<input type="password" id="aj-token" value="${esc(app.config.token)}"></label>
     <div class="fila"><button class="boton" type="button" id="aj-guardar">Guardar</button><button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button></div>
@@ -605,7 +719,7 @@ function lunaSvg(respuesta) {
 
 function pantallaEntreno(raiz) {
   const ahora = new Date();
-  const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(ahora);
+  const lunes = lunesDe(ahora); // la semana real, aunque el estado de la planilla aún no se actualice
   const hoy = hoyIso();
   const p = planDelDia(ahora);
   const plan = i => { const f = new Date(lunes); f.setDate(f.getDate() + i); return { f, iso: isoLocal(f), p: planDelDia(f) }; };
@@ -635,13 +749,13 @@ function pantallaEntreno(raiz) {
     if (x.iso <= hoy) continue;
     resto.push(x.p.tipo === 'fuerza'
       ? `<div><a href="#/fuerza?ver=${x.p.letra}" style="text-decoration:none;color:inherit;flex:1">${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.titulo)} <span class="muted chico">· ver</span></a><span class="muted">›</span></div>`
-      : `<div><span>${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.titulo)}</span><span class="muted">○</span></div>`);
+      : `<div style="cursor:pointer" data-previa="${x.iso}"><span style="flex:1">${DIAS_NOMBRE[i].slice(0, 3)} · ${esc(x.p.titulo)} <span class="muted chico">· ver</span></span><span class="muted">›</span></div>`);
   }
 
   const destino = p.tipo === 'fuerza' ? '#/fuerza' : p.tipo === 'carrera' ? '#/running' : '#/movilidad';
   raiz.innerHTML = `
-    <h1>Entreno</h1>
-    <p class="muted chico">${p.antesDelPlan ? 'El plan parte el lunes 30 de noviembre' : 'Semana ' + p.semana + ' · ' + fase(p.semana)}</p>
+    <div class="fila entre"><h1>Entreno</h1><button class="enlace" type="button" id="mi-plan">Mi plan</button></div>
+    <p class="muted chico">${p.antesDelPlan ? 'El plan parte el lunes 30 de noviembre' : 'Semana ' + p.semana + ' · ' + fase(p.semana)}${!p.antesDelPlan && (p.semana - 1) % 8 === 0 ? ' · semana de pruebas: 3 km el jueves' : ''}</p>
     <section class="tarjeta">
       <div class="grilla" style="row-gap:10px">${filas}</div>
       <p class="chico muted">Noches difíciles esta semana: ${dificiles}</p>
@@ -658,6 +772,8 @@ function pantallaEntreno(raiz) {
     </section>
     ${resto.length ? `<section><span class="etiqueta">Resto de la semana</span><div class="lista-linea" style="margin-top:6px">${resto.join('')}</div></section>` : ''}
     <p class="estado-red" id="estado-red"></p>`;
+  raiz.querySelectorAll('[data-previa]').forEach(el => el.onclick = () => hojaVistaPrevia(el.dataset.previa));
+  const mp = $('#mi-plan'); if (mp) mp.onclick = hojaMiPlan;
 }
 
 // ---------- Fuerza: sesión en modo foco
@@ -679,13 +795,50 @@ function pasosSesion(letra, minima) {
   const pasos = [];
   s.bloques.forEach(b => {
     if (minima && b.id !== 'A') return;
-    b.ejercicios.forEach((ejId, k) => pasos.push({ ejId, bloque: b.id, tipo: b.tipo, par: b.tipo === 'superserie' ? b.ejercicios[1 - k] : null, codigo: b.id === 'A0' ? 'A0' : b.id + (k + 1) }));
+    b.ejercicios.forEach((ejId, k) => pasos.push({ ejId, bloque: b.id, tipo: b.tipo, par: b.tipo === 'superserie' ? b.ejercicios[1 - k] : null, circuito: b.tipo === 'circuito' ? b.ejercicios : null, codigo: b.id === 'A0' ? 'A0' : b.id + (k + 1) }));
   });
   pasos.push({ cierre: true });
   return pasos;
 }
 
 function ejercicioDe(ejId) { return ejId === 'saltos' ? app.rutina.saltos : app.rutina.ejercicios[ejId]; }
+
+/** Reserva que pide el plan según la semana (se muestra como recordatorio, no se registra). */
+function reservaMeta(semana) {
+  const r = (app.rutina.reglas && app.rutina.reglas.reserva_RIR) || {};
+  if (semana <= 2) return String(r.semanas_1_2 || 3);
+  if (semana === 3) return String(r.semana_3 || '2-3');
+  return String(r.desde_semana_4 || '1-2');
+}
+
+/** Kilos escritos con coma o punto → texto con punto (como la planilla). '' si no es un número. */
+function normalizarKg(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim().replace(',', '.').replace(/[^\d.]/g, '');
+  if (!s) return '';
+  const n = parseFloat(s);
+  return isNaN(n) || n <= 0 ? '' : String(Math.round(n * 100) / 100);
+}
+
+function campoKg(nivel, kg, placeholder) {
+  if (!nivel.usa_carga) return '';
+  const etiqueta = /saco/i.test(nivel.nivel) ? 'Kg' : 'Kg por mancuerna';
+  return `<label>${etiqueta}<input type="text" inputmode="decimal" autocomplete="off" id="kg" value="${esc(String(kg || '').replace('.', ','))}" placeholder="${esc(placeholder || 'p. ej. 7,5')}"></label>`;
+}
+
+/** Circuito: la siguiente parada después de marcar la vuelta `vuelta` (0 = primera) de un ejercicio. */
+function siguienteEnCircuito(ses, circuito, desde, vuelta) {
+  for (let k = desde + 1; k < circuito.length; k++) {
+    const e = ses.ej[circuito[k]];
+    if (e && vuelta < e.series && !e.hechas[vuelta]) return { ejId: circuito[k], vuelta, descanso: false };
+  }
+  // Terminó la vuelta: la siguiente parte desde el primero que tenga esa vuelta pendiente.
+  for (let v = vuelta + 1; v < 10; v++) {
+    const ejId = circuito.find(id => { const e = ses.ej[id]; return e && v < e.series && !e.hechas[v]; });
+    if (ejId) return { ejId, vuelta: v, descanso: true };
+    if (!circuito.some(id => ses.ej[id] && v < ses.ej[id].series)) break;
+  }
+  return null; // circuito completo
+}
 
 function nuevaSesion(letra, minima) {
   const semana = Math.max(1, semanaDelPlan(new Date()));
@@ -707,7 +860,7 @@ function nuevaSesion(letra, minima) {
       if (prev.length) reps = reps.map((_, i) => prev[Math.min(i, prev.length - 1)]);
     }
     const kg = (app.local.kg || {})[p.ejId] || '';
-    ses.ej[p.ejId] = { series: n, reps, hechas: Array(n).fill(false), nivel, kg, rir: semana <= 2 ? 3 : null, check: false };
+    ses.ej[p.ejId] = { series: n, reps, hechas: Array(n).fill(false), nivel, kg, check: false };
   });
   app.local.sesion = ses;
   guardarLocal();
@@ -771,11 +924,13 @@ function pantallaFuerza(raiz) {
       <section class="tarjeta"><div class="lista-linea">${lista}</div></section>
       <p class="chico muted">Calentamiento 5 min: círculos de hombros, muñecas y caderas · 10 sentadillas · 20 s colgado.</p>
       ${soloVer ? '' : `<div class="fila"><button class="boton" type="button" id="iniciar">Iniciar</button>${minima ? '' : '<button class="boton claro" type="button" id="iniciar-min">Versión mínima</button>'}</div>`}
+      ${soloVer || hecho ? '' : '<button class="enlace" type="button" id="molestia">Hoy no entreno por una molestia</button>'}
       <p class="estado-red" id="estado-red"></p>`;
     raiz.querySelectorAll('[data-detalle]').forEach(el => el.onclick = () => hojaEjercicio(el.dataset.detalle));
     raiz.querySelectorAll('[data-letra]').forEach(b => b.onclick = () => { app.local.letraElegida = b.dataset.letra; guardarLocal(); render(); });
     const iniciar = min => { prepararSonido(); nuevaSesion(letra, min); mantenerPantalla(true); render(); };
     if (soloVer) return;
+    const bm = $('#molestia'); if (bm) bm.onclick = () => hojaMolestia('Fuerza');
     $('#iniciar').onclick = () => iniciar(minima);
     const im = $('#iniciar-min'); if (im) im.onclick = () => iniciar(true);
     return;
@@ -784,11 +939,12 @@ function pantallaFuerza(raiz) {
   mantenerPantalla(true);
   const pasos = pasosSesion(ses.letra, ses.minima);
   const paso = pasos[Math.min(ses.paso, pasos.length - 1)];
-  const transcurrido = () => mmss((Date.now() - ses.inicio) / 1000);
+  const transcurrido = () => mmss(segCrono(ses));
   const barra = pasos.filter(x => !x.cierre).map((x, i) => `<span class="${i < ses.paso ? 'lista' : i === ses.paso ? 'actual' : ''}"></span>`).join('');
   const cabeza = `
-    <div class="fila entre"><button class="volver" type="button" id="salir">‹ Salir</button><span style="font-weight:600">${esc(app.rutina.sesiones[ses.letra].nombre)} · <span id="crono">${transcurrido()}</span></span><span class="chico muted">${ses.minima ? 'Mínima' : ''}</span></div>
-    <div class="barra-sesion">${barra}</div>`;
+    <div class="fila entre"><button class="volver" type="button" id="salir">‹ Salir</button><span style="font-weight:600">${esc(app.rutina.sesiones[ses.letra].nombre)}${ses.minima ? ' · mín' : ''} · <span id="crono">${transcurrido()}</span></span><button class="boton chico claro" type="button" id="pausa" style="flex:0 0 auto">${ses.pausadoDesde ? '▶ Seguir' : 'Pausa'}</button></div>
+    <div class="barra-sesion">${barra}</div>
+    ${ses.pausadoDesde ? '<div class="aviso-nivel"><span>Sesión en pausa: el tiempo no corre.</span><button class="boton chico" type="button" id="seguir">Continuar</button></div>' : ''}`;
 
   if (paso.cierre) { pantallaCierreFuerza(raiz, ses, cabeza); return; }
 
@@ -807,12 +963,26 @@ function pantallaFuerza(raiz) {
     const opciones = ej.escalera.map((n, i) => `<option value="${i}" ${i === est.nivel ? 'selected' : ''}>Nivel ${i + 1} · ${esc(n.nivel)}</option>`).join('');
     const unidad = ej.unidad || 'reps';
     const sube = subeDeNivel(paso.ejId, ej);
-    if (ej.registro === 'check') {
+    if (ej.registro === 'check' && paso.circuito) {
+      // Circuito: una serie de cada ejercicio seguido; el descanso va al terminar la vuelta completa.
+      const hechas = est.hechas.filter(Boolean).length;
+      const vuelta = est.hechas.indexOf(false);
+      const otros = paso.circuito.filter(id => id !== paso.ejId).map(id => ejercicioDe(id).nombre.split(':')[0]).join(', ');
+      cuerpo = `${bloqueVideo(nivel.video, ej.nombre)}
+        <span class="etiqueta">${esc(paso.codigo)} · circuito${vuelta >= 0 ? ' · vuelta ' + (vuelta + 1) + ' de ' + est.series : ''}</span><h2>${esc(ej.nombre)}</h2>
+        <select id="nivel" aria-label="Nivel">${opciones}</select>
+        <p class="muted">${esc(rango(ej.reps))} ${esc(unidad)} por vuelta${ej.alternativa ? ' · o ' + esc(ej.alternativa.nombre) : ''}</p>
+        ${campoKg(nivel, est.kg)}
+        <div class="chips">${est.hechas.map((h, i) => `<button type="button" class="chip ${h ? 'si' : ''}" data-vuelta="${i}">Vuelta ${i + 1}${h ? ' ✓' : ''}</button>`).join('')}</div>
+        ${vuelta >= 0 ? `<button type="button" class="boton" id="serie-circuito">Serie hecha · vuelta ${vuelta + 1}</button>` : `<p class="chico muted">Hecho ✓ · ${hechas} ${hechas === 1 ? 'vuelta' : 'vueltas'}</p>`}
+        <p class="chico muted">Circuito con ${esc(otros)}. El descanso llega al terminar la vuelta.</p>
+        ${ej.nota ? `<p class="chico muted">${esc(ej.nota)}</p>` : ''}`;
+    } else if (ej.registro === 'check') {
       cuerpo = `${bloqueVideo(nivel.video, ej.nombre)}
         <span class="etiqueta">${esc(paso.codigo)}</span><h2>${esc(ej.nombre)}</h2>
         <select id="nivel" aria-label="Nivel">${opciones}</select>
         <p class="muted">${est.series} × ${esc(rango(ej.reps))} ${esc(unidad)}${ej.alternativa ? ' · o ' + esc(ej.alternativa.nombre) : ''}</p>
-        ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}"></label>` : ''}
+        ${campoKg(nivel, est.kg)}
         <button type="button" class="boton ${est.check ? '' : 'claro'}" id="check">${est.check ? 'Hecho ✓' : 'Marcar hecho'}</button>`;
     } else {
       const filas = est.reps.map((r, i) => `<div class="serie"><span class="n">Serie ${i + 1}</span>
@@ -825,10 +995,11 @@ function pantallaFuerza(raiz) {
         <h2>${esc(ej.nombre)}</h2>
         <select id="nivel" aria-label="Nivel">${opciones}</select>
         <div class="fila entre chico"><span class="muted">${esc(ultima)}</span><span>meta ${esc(rango(ej.reps))} ${esc(unidad)}</span></div>
-        ${nivel.usa_carga ? `<label>Kg<input type="number" inputmode="decimal" id="kg" value="${esc(est.kg)}" placeholder="anótalos una vez"></label>` : ''}
+        <p class="chico muted">Deja ${esc(reservaMeta(ses.semana))} en reserva en cada serie.</p>
+        ${campoKg(nivel, est.kg, 'anótalos una vez · p. ej. 7,5')}
         ${sube ? `<div class="aviso-nivel"><span>La vez pasada llegaste al tope. Hoy puedes subir de nivel.</span><button class="boton chico" type="button" id="subir">Subir</button></div>` : ''}
         <div>${filas}</div>
-        ${ultimaHecha ? `<div><span class="chico muted">Reserva en la última serie</span><div class="chips" style="margin-top:6px">${[0, 1, 2, 3, 4].map(n => `<button type="button" class="chip ${est.rir === n ? 'si' : ''}" data-rir="${n}">${n}</button>`).join('')}</div></div>` : ''}
+        ${ultimaHecha ? '<p class="chico muted">Series completas ✓</p>' : ''}
         ${ej.nota ? `<p class="chico muted">${esc(ej.nota)}</p>` : ''}`;
     }
   }
@@ -839,18 +1010,13 @@ function pantallaFuerza(raiz) {
   app.timers.push(setInterval(() => { const c = $('#crono'); if (c) c.textContent = transcurrido(); }, 1000));
 
   const guardar = () => { app.local.sesion = ses; guardarLocal(); };
+  const activo = () => seguirCrono(ses); // marcar una serie quita la pausa
   const ir = n => { ses.paso = Math.max(0, Math.min(pasos.length - 1, n)); guardar(); window.scrollTo(0, 0); render(); };
   $('#anterior').onclick = () => ir(ses.paso - 1);
   $('#siguiente').onclick = () => ir(ses.paso + 1);
-  $('#salir').onclick = () => {
-    abrirHoja(`<h2>¿Salir de la sesión?</h2><p class="muted">Lo marcado queda guardado en el teléfono y puedes continuar después.</p>
-      <div class="fila"><button class="boton" type="button" id="pausar-s">Salir y continuar después</button></div>
-      <button class="enlace" type="button" id="descartar">Descartar la sesión</button>`, h => {
-      h.querySelector('#pausar-s').onclick = () => { cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
-      h.querySelector('#descartar').onclick = () => { app.local.sesion = null; guardarLocal(); cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
-    });
-  };
-  raiz.querySelectorAll('[data-salto]').forEach(b => b.onclick = () => { const i = +b.dataset.salto; est.hechas[i] = !est.hechas[i]; guardar(); render(); });
+  activarCabezaFuerza(raiz, ses);
+
+  raiz.querySelectorAll('[data-salto]').forEach(b => b.onclick = () => { const i = +b.dataset.salto; est.hechas[i] = !est.hechas[i]; activo(); guardar(); render(); });
   const nivelSel = $('#nivel');
   if (nivelSel) nivelSel.onchange = () => {
     est.nivel = +nivelSel.value;
@@ -859,17 +1025,39 @@ function pantallaFuerza(raiz) {
     guardar(); render();
   };
   const kg = $('#kg');
-  if (kg) kg.onchange = () => { est.kg = kg.value; app.local.kg = Object.assign({}, app.local.kg, { [paso.ejId]: kg.value }); guardar(); };
+  if (kg) kg.oninput = kg.onchange = () => { est.kg = normalizarKg(kg.value); app.local.kg = Object.assign({}, app.local.kg, { [paso.ejId]: est.kg }); guardar(); };
   const subir = $('#subir');
   if (subir) subir.onclick = () => { est.nivel++; app.local.niveles = Object.assign({}, app.local.niveles, { [paso.ejId]: est.nivel }); est.reps = est.reps.map(() => ej.reps[0]); guardar(); render(); };
   const check = $('#check');
-  if (check) check.onclick = () => { est.check = !est.check; guardar(); if (est.check) ir(ses.paso + 1); else render(); };
-  raiz.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => { const i = +b.dataset.menos; est.reps[i] = Math.max(0, est.reps[i] - 1); guardar(); render(); });
+  if (check) check.onclick = () => { est.check = !est.check; activo(); guardar(); if (est.check) ir(ses.paso + 1); else render(); };
+  // Una serie hecha tiene al menos 1 repetición; la que no se hizo, simplemente no se marca.
+  raiz.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => { const i = +b.dataset.menos; est.reps[i] = Math.max(1, est.reps[i] - 1); guardar(); render(); });
   raiz.querySelectorAll('[data-mas]').forEach(b => b.onclick = () => { const i = +b.dataset.mas; est.reps[i] = est.reps[i] + 1; guardar(); render(); });
-  raiz.querySelectorAll('[data-rir]').forEach(b => b.onclick = () => { est.rir = +b.dataset.rir; guardar(); render(); });
+  // Circuito: marcar o desmarcar una vuelta a mano (sin saltar de pantalla)
+  raiz.querySelectorAll('[data-vuelta]').forEach(b => b.onclick = () => { const i = +b.dataset.vuelta; est.hechas[i] = !est.hechas[i]; est.check = est.hechas.every(Boolean); guardar(); render(); });
+  const serieCircuito = $('#serie-circuito');
+  if (serieCircuito) serieCircuito.onclick = () => {
+    const vuelta = est.hechas.indexOf(false);
+    if (vuelta < 0) return;
+    est.hechas[vuelta] = true;
+    est.check = est.hechas.every(Boolean);
+    activo();
+    const k = paso.circuito.indexOf(paso.ejId);
+    const sig = siguienteEnCircuito(ses, paso.circuito, k, vuelta);
+    if (!sig) {
+      // Circuito completo: al paso que sigue al último ejercicio del circuito (normalmente el cierre).
+      ses.paso = Math.max(...paso.circuito.map(id => pasos.findIndex(x => x.ejId === id))) + 1;
+      guardar(); window.scrollTo(0, 0); render(); return;
+    }
+    ses.paso = pasos.findIndex(x => x.ejId === sig.ejId);
+    guardar(); window.scrollTo(0, 0);
+    if (sig.descanso) iniciarDescanso('Vuelta ' + (sig.vuelta + 1) + ' · ' + ejercicioDe(sig.ejId).nombre);
+    else render();
+  };
   raiz.querySelectorAll('[data-hecha]').forEach(b => b.onclick = () => {
     const i = +b.dataset.hecha;
     est.hechas[i] = !est.hechas[i];
+    if (est.hechas[i]) activo();
     guardar();
     if (!est.hechas[i]) { render(); return; }
     // Superserie: pasa al par si va atrasado; si ambos van parejos, descanso.
@@ -922,11 +1110,12 @@ function iniciarDescanso(sigue) {
 function pantallaCierreFuerza(raiz, ses, cabeza) {
   const pasos = pasosSesion(ses.letra, ses.minima).filter(x => !x.cierre);
   const nEj = pasos.filter(x => { const e = ses.ej[x.ejId]; return x.ejId === 'saltos' ? e.hechas.some(Boolean) : (e.check || e.hechas.some(Boolean)); }).length;
-  const min = Math.round((Date.now() - ses.inicio) / 60000);
+  const min = Math.round(segCrono(ses) / 60);
   raiz.innerHTML = `${cabeza}
     <h1>Cierre</h1>
     <section class="tarjeta">
       <div class="fila entre"><span>Movilidad post-sesión · muñecas y torácica · 5 min</span><button type="button" class="marcar ${ses.movPost ? 'si' : ''}" id="movpost" aria-label="Movilidad hecha">✓</button></div>
+      ${ses.minima ? '' : `<p class="chico muted">La movilidad del día se completa con este bloque y el estiramiento de ${esc(((planDelDia(desdeIso(ses.fecha)).zona) || { nombre: 'hoy' }).nombre.split(':')[0].toLowerCase())} (5 min).</p>`}
     </section>
     <section class="tarjeta">
       <span>¿Molestia?</span>
@@ -946,6 +1135,23 @@ function pantallaCierreFuerza(raiz, ses, cabeza) {
   const zona = $('#zona'); if (zona) zona.onchange = () => { ses.zona = zona.value; g(); };
   $('#volver-ej').onclick = () => { ses.paso = pasos.length - 1; g(); render(); };
   $('#guardar').onclick = () => guardarFuerza(ses, min);
+  activarCabezaFuerza(raiz, ses);
+}
+
+/** Pausa/continuar y salir, comunes a los ejercicios y al cierre. */
+function activarCabezaFuerza(raiz, ses) {
+  const g = () => { app.local.sesion = ses; guardarLocal(); };
+  const alternar = () => { if (ses.pausadoDesde) seguirCrono(ses); else pausarCrono(ses); g(); render(); };
+  const bp = raiz.querySelector('#pausa'); if (bp) bp.onclick = alternar;
+  const bs = raiz.querySelector('#seguir'); if (bs) bs.onclick = alternar;
+  raiz.querySelector('#salir').onclick = () => {
+    abrirHoja(`<h2>¿Salir de la sesión?</h2><p class="muted">Lo marcado queda guardado en el teléfono y el tiempo queda en pausa hasta que vuelvas.</p>
+      <div class="fila"><button class="boton" type="button" id="pausar-s">Salir y continuar después</button></div>
+      <button class="enlace" type="button" id="descartar">Cancelar la sesión (no se guarda nada)</button>`, h => {
+      h.querySelector('#pausar-s').onclick = () => { pausarCrono(ses); g(); cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
+      h.querySelector('#descartar').onclick = () => { app.local.sesion = null; guardarLocal(); cerrarHoja(); mantenerPantalla(false); location.hash = '#/'; };
+    });
+  };
 }
 
 function guardarFuerza(ses, min) {
@@ -956,20 +1162,28 @@ function guardarFuerza(ses, min) {
   pasos.forEach(x => {
     const e = ses.ej[x.ejId], ej = ejercicioDe(x.ejId);
     if (x.ejId === 'saltos') { const n = e.hechas.filter(Boolean).length; if (n) ejercicios.push({ ejercicio: 'Saltos', nivel: e.variante, series: n, reps: '', notas: '' }); return; }
-    const nivel = ej.escalera[e.nivel].nivel + (e.kg ? ' · ' + e.kg + ' kg' : '');
-    if (ej.registro === 'check') { if (e.check) ejercicios.push({ ejercicio: ej.nombre, nivel, series: e.series, reps: rango(ej.reps), notas: 'check' }); return; }
+    const kg = normalizarKg(e.kg);
+    const nivel = ej.escalera[e.nivel].nivel + (kg && ej.escalera[e.nivel].usa_carga ? ' · ' + kg + ' kg' : '');
+    if (ej.registro === 'check') {
+      // En circuito se cuentan las vueltas hechas; un borrador antiguo puede traer solo el check.
+      const vueltas = (e.hechas || []).filter(Boolean).length || (e.check ? e.series : 0);
+      if (vueltas) ejercicios.push({ ejercicio: ej.nombre, nivel, series: vueltas, reps: rango(ej.reps), rir: '', notas: 'check' });
+      return;
+    }
     const hechas = e.reps.filter((_, i) => e.hechas[i]);
-    if (hechas.length) ejercicios.push({ ejercicio: ej.nombre, nivel, series: hechas.length, reps: hechas.join(', '), rir: e.rir });
+    // La reserva ya no se registra: el plan la indica en pantalla (columna Reserva queda vacía).
+    if (hechas.length) ejercicios.push({ ejercicio: ej.nombre, nivel, series: hechas.length, reps: hechas.join(', '), rir: '' });
   });
   const notas = ses.molestia === 'Sí' ? 'Molestia: ' + (ses.zona || 'sí') : '';
   const ids = [];
   if (ejercicios.length) ids.push(encolar({ tipo: 'fuerza', fecha, sesion: ses.letra, ejercicios }));
   ids.push(encolar({ tipo: 'sesion', fecha, ambito: 'Fuerza', detalle: 'Fuerza ' + ses.letra, version: ses.minima ? 'Mínima' : 'Completa', minutos: min, notas }));
-  if (ses.movPost) ids.push(encolar({ tipo: 'sesion', fecha, ambito: 'Movilidad', detalle: 'muñecas y torácica', version: 'Completa', minutos: 5 }));
+  // El post-sesión es la mitad de la movilidad del día: cuenta como Completa solo si el estiramiento ya está.
+  if (ses.movPost && !estadoMovilidad(fecha).post) ids.push(registrarPost(fecha).id);
   app.local.sesion = null; guardarLocal();
   mantenerPantalla(false);
   location.hash = '#/';
-  avisoBreve('Sesión guardada', { texto: 'Deshacer', hacer: () => { ids.forEach(deshacer); render(); } });
+  avisoBreve('Sesión guardada', { texto: 'Deshacer', hacer: () => { ids.forEach(deshacer); if (ses.movPost) quitarPost(fecha); render(); } });
 }
 
 // ---------- Running
@@ -1009,6 +1223,7 @@ function pantallaRunning(raiz) {
     <section class="tarjeta">
       <span class="etiqueta">Registrar la carrera${p.tipo === 'carrera' ? ' de hoy · ' + esc(p.carrera) : ''}</span>
       ${yaHoy ? '<p class="chico muted">Ya registraste una carrera hoy. Si fue otra, puedes sumarla.</p>' : ''}
+      ${p.carrera === 'Prueba 3 km' ? `<p class="chico">${esc(p.detalle)}</p><label>Tiempo en 3 km (min:seg)<input type="text" inputmode="numeric" id="t3k" placeholder="p. ej. 16:40" value="${esc(st.t3k || '')}"></label>` : ''}
       ${p.tipo !== 'carrera' ? `<div class="segmento">${['Suave', 'Larga', 'Intervalos', 'Extra'].map(t => `<button type="button" data-tipo="${t}" class="${st.tipo === t ? 'si' : ''}">${t}</button>`).join('')}</div>` : ''}
       <div class="segmento"><button type="button" data-ver="Completa" class="${st.version === 'Completa' ? 'si' : ''}">Completa</button><button type="button" data-ver="Mínima" class="${st.version === 'Mínima' ? 'si' : ''}">Mínima</button></div>
       <div class="fila entre"><span>Esfuerzo</span><span class="chico muted">plan: ${planE.valor}</span></div>
@@ -1025,7 +1240,9 @@ function pantallaRunning(raiz) {
       <button class="boton" type="button" id="guardar">Guardar</button>
     </section>
     ${p.tipo === 'carrera' && p.carrera === 'Intervalos' ? `<p class="chico muted">${esc(app.rutina.running.intervalos)}</p>` : ''}
+    ${yaHoy ? '' : '<button class="enlace" type="button" id="molestia">Hoy no corrí por una molestia</button>'}
     <p class="estado-red" id="estado-red"></p>`;
+  const bm = $('#molestia'); if (bm) bm.onclick = () => hojaMolestia('Running');
 
   const g = () => { app.local.carrera = st; guardarLocal(); };
   const esf = $('#esf');
@@ -1035,24 +1252,127 @@ function pantallaRunning(raiz) {
   raiz.querySelectorAll('[data-mol]').forEach(b => b.onclick = () => { st.molestia = b.dataset.mol; g(); render(); });
   raiz.querySelectorAll('[data-cuando]').forEach(b => b.onclick = () => { st.cuando = b.dataset.cuando; g(); render(); });
   const zona = $('#zona'); if (zona) zona.onchange = () => { st.zona = zona.value; g(); };
+  const t3k = $('#t3k'); if (t3k) t3k.oninput = () => { st.t3k = t3k.value; g(); };
   $('#guardar').onclick = () => {
     const fecha = st.cuando === 'ayer' ? ayerIso() : hoy;
+    // Prueba de 3 km: el tiempo va a la pestaña Pruebas (acepta 16:40, 16.40 o 1640)
+    let tiempo = '';
+    if (t3k && t3k.value.trim()) {
+      const m = t3k.value.trim().replace(/[.,]/, ':').match(/^(\d{1,2}):?(\d{2})$/);
+      if (!m || +m[2] > 59) { t3k.focus(); avisoBreve('Escribe el tiempo como min:seg, p. ej. 16:40'); return; }
+      tiempo = +m[1] + ':' + m[2];
+    }
     const tipo = st.cuando === 'ayer' && p.tipo === 'carrera' ? planDelDia(desdeIso(fecha)).carrera || st.tipo : st.tipo;
     const id = encolar({ tipo: 'carrera_app', fecha, tipo_plan: tipo, version: st.version, esfuerzo: st.esfuerzo, molestia: st.molestia, zona: st.zona });
+    if (tiempo) encolar({ tipo: 'prueba', fecha, prueba: 'Tiempo en 3 km', resultado: tiempo, notas: '' });
     app.local.carrera = null; guardarLocal();
     location.hash = '#/';
     avisoBreve('Carrera registrada', { texto: 'Deshacer', hacer: () => { deshacer(id); render(); } });
   };
 }
 
-// ---------- Movilidad
+// ---------- Movilidad del día
+// En días de fuerza la movilidad cuenta solo con los dos bloques: post-sesión (muñecas y torácica)
+// + estiramiento del día (5 min). Los otros días basta el estiramiento. En día de versión mínima,
+// basta el estiramiento. Un día de la semana que quedó sin movilidad se puede retomar después.
+
+const META_MOV_SEG = 5 * 60;
+const DETALLE_POST = 'muñecas y torácica';
+function esPost(detalle) { return /muñeca/i.test(detalle || '') && /tor/i.test(detalle || ''); }
+
+/** Registro local de movilidad por fecha: segundos de estiramiento, bloque corriendo, post-sesión. */
+function movDia(fecha) {
+  const dias = app.local.movDias = app.local.movDias || {};
+  const limite = isoLocal(new Date(Date.now() - 9 * 86400000));
+  Object.keys(dias).forEach(f => { if (f < limite) delete dias[f]; });
+  if (!dias[fecha]) dias[fecha] = { seg: 0, corriendo: null, post: false, completa: false, zona: '' };
+  return dias[fecha];
+}
+
+function bloqueCorriendo() {
+  const dias = app.local.movDias || {};
+  return Object.keys(dias).find(f => dias[f].corriendo) || null;
+}
+
+function estadoMovilidad(fecha) {
+  const d = movDia(fecha);
+  const p = planDelDia(desdeIso(fecha));
+  const zona = d.zona || (p.zona && p.zona.zona) || '';
+  const filas = ((app.estado && app.estado.movilidadSemana) || []).filter(m => m.fecha === fecha);
+  const minPlanilla = filas.filter(m => m.detalle === zona).reduce((s, m) => s + (Number(m.minutos) || 0), 0);
+  const seg = Math.max(d.seg + (d.corriendo ? (Date.now() - d.corriendo) / 1000 : 0), minPlanilla * 60);
+  const post = d.post || filas.some(m => esPost(m.detalle)) || hechoLocal(fecha, 'Movilidad').some(h => esPost(h.detalle));
+  const minima = app.local.minima === fecha;
+  const pidePost = p.tipo === 'fuerza' && !minima;
+  const hecho = d.completa || estadoDia('Movilidad', fecha) !== '';
+  return { d, p, zona, seg, post, pidePost, minima, hecho };
+}
+
+/** Cierra el bloque de estiramiento en curso y lo envía (Completa si con él se completa el día). */
+function detenerBloque(fecha) {
+  const d = movDia(fecha);
+  if (!d.corriendo) return false;
+  const seg = (Date.now() - d.corriendo) / 1000;
+  const antes = estadoMovilidad(fecha).hecho;
+  d.seg += seg; d.corriendo = null;
+  const st = estadoMovilidad(fecha);
+  const llega = !antes && st.seg >= META_MOV_SEG && (!st.pidePost || st.post);
+  if (llega) d.completa = true;
+  encolar({ tipo: 'sesion', fecha, ambito: 'Movilidad', detalle: st.zona, version: llega ? (st.minima ? 'Mínima' : 'Completa') : 'Parcial', minutos: Math.max(1, Math.round(seg / 60)) });
+  guardarLocal();
+  return llega;
+}
+
+/** Registra el bloque post-sesión de fuerza (5 min). Devuelve { id, llega }. */
+function registrarPost(fecha) {
+  const st = estadoMovilidad(fecha);
+  // En día de mínima, el post-sesión ya son 5 min en 2 zonas: basta para la mínima.
+  const llega = !st.hecho && (st.minima || st.seg >= META_MOV_SEG);
+  st.d.post = true;
+  if (llega) st.d.completa = true;
+  const id = encolar({ tipo: 'sesion', fecha, ambito: 'Movilidad', detalle: DETALLE_POST, version: llega ? (st.minima ? 'Mínima' : 'Completa') : 'Parcial', minutos: 5 });
+  guardarLocal();
+  return { id, llega };
+}
+
+function quitarPost(fecha) { const d = movDia(fecha); d.post = false; d.completa = false; guardarLocal(); }
+
+/** Días de esta semana (antes de hoy, lunes a sábado) que quedaron sin movilidad. */
+function movilidadPendiente() {
+  const hoy = hoyIso();
+  const lunes = lunesDe(new Date());
+  const out = [];
+  for (let i = 0; i < 6; i++) {
+    const f = new Date(lunes); f.setDate(f.getDate() + i);
+    const iso = isoLocal(f);
+    if (iso >= hoy) break;
+    if (f < inicioPlan() || hechoLocal(iso, 'Descanso').length) continue;
+    const st = estadoMovilidad(iso);
+    if (st.hecho) continue;
+    const zona = app.rutina.movilidad.zonas_por_dia[DIAS[i]];
+    const falta = [st.seg < META_MOV_SEG ? 'estiramiento' : '', st.pidePost && !st.post ? 'post-sesión' : ''].filter(Boolean).join(' y ');
+    out.push({ iso, dia: i, nombre: zona.nombre.split(':')[0], falta });
+  }
+  return out;
+}
+
+function listaPendientesMov() {
+  const pend = movilidadPendiente();
+  if (!pend.length) return '';
+  return `<section><span class="etiqueta">Pendiente de esta semana · se puede retomar</span><div class="lista-linea" style="margin-top:6px">${pend.map(x =>
+    `<div style="cursor:pointer" data-retomar="${x.iso}"><span>${DIAS_NOMBRE[x.dia].slice(0, 3)} · ${esc(x.nombre)}<br><span class="chico muted">falta ${esc(x.falta)}</span></span><span class="muted">Retomar ›</span></div>`).join('')}</div></section>`;
+}
+
+function activarRetomar(raiz) {
+  raiz.querySelectorAll('[data-retomar]').forEach(el => el.onclick = () => { location.hash = '#/movilidad?dia=' + el.dataset.retomar; });
+}
 
 function minutosPorZona() {
   const zonas = {};
   const mov = (app.estado && app.estado.movilidadSemana) || [];
   const lunes = app.estado ? app.estado.lunes : isoLocal(lunesDe(new Date()));
   const sumar = (detalle, min) => {
-    if (/muñeca/i.test(detalle) && /tor/i.test(detalle)) { zonas['muñecas'] = (zonas['muñecas'] || 0) + 2; zonas['toracica'] = (zonas['toracica'] || 0) + 3; return; }
+    if (esPost(detalle)) { zonas['muñecas'] = (zonas['muñecas'] || 0) + 2; zonas['toracica'] = (zonas['toracica'] || 0) + 3; return; }
     zonas[detalle] = (zonas[detalle] || 0) + (min || 0);
   };
   mov.forEach(m => sumar(m.detalle, m.minutos));
@@ -1067,17 +1387,20 @@ function diaZonaMasAtrasada() {
 }
 
 function pantallaMovilidad(raiz) {
-  const ahora = new Date();
-  const p = planDelDia(ahora);
   const hoy = hoyIso();
-  const vz = app.local.verZona && app.local.verZona.fecha === hoy ? app.local.verZona.dia : null;
-  if (p.tipo === 'domingo' && !vz) { pantallaDomingo(raiz, p); return; }
+  const pedido = parametro('dia');
+  const lunesIso = isoLocal(lunesDe(new Date()));
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(pedido) && pedido < hoy && pedido >= lunesIso ? pedido : hoy;
+  const retoma = fecha !== hoy;
+  const p = planDelDia(desdeIso(fecha));
+  const vz = !retoma && app.local.verZona && app.local.verZona.fecha === hoy ? app.local.verZona.dia : null;
+  if (!retoma && p.tipo === 'domingo' && !vz) { pantallaDomingo(raiz, p); return; }
   const dia = vz || DIAS[p.dia - 1];
   const zona = app.rutina.movilidad.zonas_por_dia[dia === 'domingo' ? 'lunes' : dia];
-  let m = app.local.movilidad;
-  if (!m || m.fecha !== hoy) { m = app.local.movilidad = { fecha: hoy, segundos: 0, corriendo: null, completa: false }; guardarLocal(); }
-  const total = () => m.segundos + (m.corriendo ? (Date.now() - m.corriendo) / 1000 : 0);
-  const meta = app.rutina.movilidad.meta_diaria_min * 60;
+  const d = movDia(fecha);
+  if (!d.corriendo && d.zona !== zona.zona) { d.zona = zona.zona; guardarLocal(); }
+  const st = estadoMovilidad(fecha);
+  const total = () => estadoMovilidad(fecha).seg;
   const zonas = minutosPorZona();
   const nombres = { hombros: 'Hombros', flexor_cadera: 'Flexor de cadera', aductores: 'Aductores', tobillo: 'Tobillo', toracica: 'Torácica', isquios_cadera: 'Isquios y cadera', 'muñecas': 'Muñecas' };
   const barras = Object.keys(nombres).map(k => {
@@ -1085,10 +1408,15 @@ function pantallaMovilidad(raiz) {
     return `<div><span style="width:130px">${nombres[k]}</span><span class="barra"><span style="width:${Math.min(100, v * 10)}%"></span></span><span class="muted chico" style="width:44px;text-align:right">${Math.round(v)} min</span></div>`;
   }).join('');
   const atrasadas = Object.keys(nombres).filter(k => k !== 'muñecas').sort((a, b) => (zonas[a] || 0) - (zonas[b] || 0)).slice(0, 2).map(k => nombres[k]);
+  const diaTxt = DIAS_NOMBRE[p.dia - 1].toLowerCase() + ' ' + desdeIso(fecha).getDate();
+  const etiqueta = retoma ? 'Retomando el ' + diaTxt : p.tipo === 'domingo' ? 'Zona extra' : DIAS_NOMBRE[p.dia - 1] + ' · estiramiento del día';
+  const estadoTxt = st.hecho ? '✓ Movilidad del día' : st.pidePost
+    ? 'Día de fuerza: cuenta con los dos bloques (post-sesión + estiramiento)'
+    : 'Al llegar a 5 min se marca la movilidad del día';
 
   raiz.innerHTML = `
     <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
-    <span class="etiqueta">${p.tipo === 'domingo' ? 'Zona extra' : DIAS_NOMBRE[p.dia - 1] + ' · estiramiento del día'}</span>
+    <span class="etiqueta">${esc(etiqueta)}</span>
     <h1>${esc(zona.nombre.split(':')[0])}</h1>
     <p class="muted">${esc(zona.nombre.split(':').slice(1).join(':').trim() || zona.nombre)}</p>
     ${bloqueVideo(zona.video, zona.nombre)}
@@ -1097,37 +1425,41 @@ function pantallaMovilidad(raiz) {
       <p>1 · 60-90 s pasivo</p><p>2 · 2-3 contracciones de 5-10 s empujando en la posición final</p><p>3 · ${esc(zona.cierre || '')}</p>
     </section>
     <section class="tarjeta">
-      <div class="fila entre"><span>Hoy: <span id="mov-t">${mmss(total())}</span> de ${mmss(meta)}</span>${m.completa ? '<span class="muted">✓ del día</span>' : ''}</div>
-      <div class="barra"><span id="mov-b" style="width:${Math.min(100, total() / meta * 100)}%"></span></div>
-      <button class="boton" type="button" id="mov-boton">${m.corriendo ? 'Pausar bloque' : '▶ Iniciar bloque'}</button>
-      <p class="chico muted">Bloques sueltos durante el día. Al llegar a 5 min se marca la movilidad del día.</p>
+      <div class="fila entre"><span>Estiramiento: <span id="mov-t">${mmss(total())}</span> de ${mmss(META_MOV_SEG)}</span>${st.seg >= META_MOV_SEG ? '<span class="muted">✓</span>' : ''}</div>
+      <div class="barra"><span id="mov-b" style="width:${Math.min(100, total() / META_MOV_SEG * 100)}%"></span></div>
+      <button class="boton" type="button" id="mov-boton">${d.corriendo ? 'Terminar bloque' : '▶ Iniciar bloque'}</button>
+      ${d.corriendo ? '<button class="enlace" type="button" id="mov-cancelar">Cancelar este bloque (no se guarda)</button>' : ''}
+      ${st.pidePost ? `<div class="fila entre" style="margin-top:8px"><span>Post-sesión · muñecas y torácica · 5 min</span><button type="button" class="marcar ${st.post ? 'si' : ''}" id="mov-post" aria-label="Post-sesión hecha" ${st.post ? 'disabled' : ''}>✓</button></div>` : ''}
+      <p class="chico muted">${esc(estadoTxt)}. Bloques sueltos durante el día.</p>
     </section>
+    ${retoma ? '' : listaPendientesMov()}
     <section><span class="etiqueta">Minutos por zona esta semana · meta ~10</span><div class="lista-linea" style="margin-top:6px">${barras}</div></section>
     <p class="chico muted">Mínima: 5 min en tus 2 zonas más atrasadas (${esc(atrasadas.join(' y '))}).</p>
     <p class="estado-red" id="estado-red"></p>`;
   activarVideos(raiz);
+  activarRetomar(raiz);
 
-  const zonaId = zona.zona;
+  const aviso = () => avisoBreve(retoma ? 'Movilidad del ' + diaTxt + ' ✓' : 'Movilidad del día ✓');
   $('#mov-boton').onclick = () => {
-    if (m.corriendo) {
-      const seg = (Date.now() - m.corriendo) / 1000;
-      m.segundos += seg; m.corriendo = null;
-      const minutos = Math.max(1, Math.round(seg / 60));
-      const llega = !m.completa && m.segundos >= meta;
-      if (llega) m.completa = true;
-      encolar({ tipo: 'sesion', fecha: hoy, ambito: 'Movilidad', detalle: zonaId, version: llega ? (esMinimaHoy() ? 'Mínima' : 'Completa') : 'Parcial', minutos });
+    if (d.corriendo) {
+      if (detenerBloque(fecha)) aviso();
       mantenerPantalla(false);
-      if (llega) avisoBreve('Movilidad del día ✓');
     } else {
-      m.corriendo = Date.now();
+      const otro = bloqueCorriendo();
+      if (otro) detenerBloque(otro);
+      d.corriendo = Date.now();
       mantenerPantalla(true);
     }
     guardarLocal(); render();
   };
-  if (m.corriendo) app.timers.push(setInterval(() => {
+  const bc = $('#mov-cancelar');
+  if (bc) bc.onclick = () => { d.corriendo = null; guardarLocal(); mantenerPantalla(false); render(); };
+  const bp = $('#mov-post');
+  if (bp && !st.post) bp.onclick = () => { if (registrarPost(fecha).llega) aviso(); render(); };
+  if (d.corriendo) app.timers.push(setInterval(() => {
     const t = $('#mov-t'), b = $('#mov-b');
     if (t) t.textContent = mmss(total());
-    if (b) b.style.width = Math.min(100, total() / meta * 100) + '%';
+    if (b) b.style.width = Math.min(100, total() / META_MOV_SEG * 100) + '%';
   }, 1000));
 }
 
@@ -1137,14 +1469,20 @@ function pantallaDomingo(raiz, p) {
   if (!d || d.fecha !== hoy) { d = app.local.domingo = { fecha: hoy, inicio: null, yin: false, activa: false, finActiva: null, activaHecha: false }; guardarLocal(); }
   const yin = app.rutina.movilidad.domingo.yin[p.yin];
   const act = app.rutina.movilidad.domingo.movilidad_activa;
-  const crono = () => d.inicio ? mmss((Date.now() - d.inicio) / 1000) : '0:00';
-  const restante = () => d.finActiva ? mmss((d.finActiva - Date.now()) / 1000) : mmss(act.min * 60);
+  const crono = () => mmss(segCrono(d));
+  const restante = () => d.finActiva ? mmss((d.finActiva - Date.now()) / 1000) : mmss(d.restanteActiva ? d.restanteActiva / 1000 : act.min * 60);
+  const botonesTimer = d.finActiva
+    ? '<button class="boton chico claro" type="button" id="d-timer-pausa">Pausa</button><button class="boton chico claro" type="button" id="d-timer-stop">Detener</button>'
+    : d.restanteActiva
+      ? '<button class="boton chico" type="button" id="d-timer-seguir">▶ Seguir</button><button class="boton chico claro" type="button" id="d-timer-stop">Detener</button>'
+      : '<button class="boton chico" type="button" id="d-timer">▶ Iniciar 10 min</button>';
   const yaHecha = hechoHoy('Movilidad');
 
   raiz.innerHTML = `
     <button class="volver" type="button" onclick="location.hash='#/entreno'">‹ Entreno</button>
     <span class="etiqueta">Domingo</span>
     <div class="fila entre"><h1>Yin + movilidad activa</h1><span id="d-crono" style="font-size:18px">${crono()}</span></div>
+    ${d.pausadoDesde ? '<div class="aviso-nivel"><span>Sesión en pausa: el tiempo no corre.</span><button class="boton chico" type="button" id="d-seguir">Continuar</button></div>' : ''}
     ${yaHecha ? '<p class="tarjeta">Ya registraste la sesión de hoy ✓</p>' : ''}
     <section class="tarjeta">
       <span class="etiqueta">Bloque 1 · ${esc(yin.min)} min</span>
@@ -1156,22 +1494,37 @@ function pantallaDomingo(raiz, p) {
     <section class="tarjeta">
       <span class="etiqueta">Bloque 2 · movilidad activa · ${act.min} min</span>
       ${act.ejercicios.map(e => `<div class="fila entre"><span>${esc(e.nombre)}<br><span class="chico muted">${esc(e.dosis)}</span></span><button type="button" class="enlace" data-video-link="${esc(e.video)}">▶</button></div>`).join('')}
-      <div class="fila entre"><span id="d-rest" style="font-size:22px;font-family:var(--serif)">${restante()}</span><button class="boton chico" type="button" id="d-timer">${d.finActiva ? 'Reiniciar' : '▶ Iniciar 10 min'}</button></div>
+      <div class="fila entre"><span id="d-rest" style="font-size:22px;font-family:var(--serif)">${restante()}</span><span class="fila" style="flex:0 0 auto;gap:6px">${botonesTimer}</span></div>
       <button type="button" class="boton ${d.activaHecha ? '' : 'claro'}" id="d-act">${d.activaHecha ? 'Movilidad activa hecha ✓' : 'Marcar movilidad activa'}</button>
     </section>
-    <div class="fila"><button class="boton" type="button" id="d-ini">${d.inicio ? 'Guardar sesión' : 'Iniciar sesión'}</button></div>
+    <div class="fila"><button class="boton" type="button" id="d-ini">${d.inicio ? 'Guardar sesión' : 'Iniciar sesión'}</button>${d.inicio ? `<button class="boton claro" type="button" id="d-pausa">${d.pausadoDesde ? '▶ Seguir' : 'Pausa'}</button>` : ''}</div>
+    ${d.inicio ? '<button class="enlace" type="button" id="d-cancelar">Cancelar la sesión (no se guarda nada)</button>' : ''}
     <button class="enlace" type="button" id="d-min">Cansado: versión mínima (5 min en 2 zonas)</button>
+    ${listaPendientesMov()}
     <p class="estado-red" id="estado-red"></p>`;
   activarVideos(raiz);
+  activarRetomar(raiz);
   raiz.querySelectorAll('[data-video-link]').forEach(b => b.onclick = () => window.open(b.dataset.videoLink, '_blank'));
   const g = () => { app.local.domingo = d; guardarLocal(); };
   $('#d-yin').onclick = () => { d.yin = !d.yin; if (!d.inicio) d.inicio = Date.now(); g(); render(); };
   $('#d-act').onclick = () => { d.activaHecha = !d.activaHecha; g(); render(); };
-  $('#d-timer').onclick = () => { prepararSonido(); d.finActiva = Date.now() + act.min * 60000; d.sonado = false; if (!d.inicio) d.inicio = Date.now(); mantenerPantalla(true); g(); render(); };
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  const pausarTimer = () => { if (d.finActiva) { d.restanteActiva = Math.max(1000, d.finActiva - Date.now()); d.finActiva = null; } };
+  on('d-timer', () => { prepararSonido(); d.finActiva = Date.now() + act.min * 60000; d.restanteActiva = null; d.sonado = false; if (!d.inicio) d.inicio = Date.now(); seguirCrono(d); mantenerPantalla(true); g(); render(); });
+  on('d-timer-pausa', () => { pausarTimer(); g(); render(); });
+  on('d-timer-seguir', () => { d.finActiva = Date.now() + d.restanteActiva; d.restanteActiva = null; seguirCrono(d); g(); render(); });
+  on('d-timer-stop', () => { d.finActiva = null; d.restanteActiva = null; d.sonado = false; g(); render(); });
+  const alternarPausa = () => { if (d.pausadoDesde) seguirCrono(d); else { pausarCrono(d); pausarTimer(); } g(); render(); };
+  on('d-pausa', alternarPausa);
+  on('d-seguir', alternarPausa);
+  on('d-cancelar', () => abrirHoja(`<h2>¿Cancelar la sesión de domingo?</h2><p class="muted">El contador vuelve a cero y no se guarda nada en la planilla.</p>
+    <div class="fila"><button class="boton" type="button" id="si-cancelar">Sí, cancelar</button><button class="boton claro" type="button" onclick="cerrarHoja()">Volver</button></div>`, h => {
+    h.querySelector('#si-cancelar').onclick = () => { app.local.domingo = null; guardarLocal(); cerrarHoja(); mantenerPantalla(false); render(); };
+  }));
   $('#d-min').onclick = () => { app.local.minima = hoyIso(); app.local.verZona = { fecha: hoyIso(), dia: diaZonaMasAtrasada() }; guardarLocal(); render(); };
   $('#d-ini').onclick = () => {
     if (!d.inicio) { d.inicio = Date.now(); prepararSonido(); mantenerPantalla(true); g(); render(); return; }
-    const minutos = Math.round((Date.now() - d.inicio) / 60000);
+    const minutos = Math.round(segCrono(d) / 60);
     const completa = d.yin && d.activaHecha;
     const id = encolar({ tipo: 'sesion', fecha: hoy, ambito: 'Movilidad', detalle: 'yin ' + p.yin + ' + movilidad activa', version: completa ? 'Completa' : (d.yin || d.activaHecha ? 'Mínima' : 'Parcial'), minutos, notas: completa ? '' : (d.yin ? 'solo yin' : d.activaHecha ? 'solo movilidad activa' : '') });
     app.local.domingo = null; guardarLocal(); mantenerPantalla(false);
@@ -1194,23 +1547,58 @@ function pantallaDomingo(raiz, p) {
 function pantallaMeditacion(raiz) {
   const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(new Date());
   const puntos = DIAS_CORTOS.map((d, i) => { const f = new Date(lunes); f.setDate(f.getDate() + i); const v = estadoDia('Meditación', isoLocal(f)); return `<span style="display:flex;flex-direction:column;align-items:center;gap:4px"><span class="punto ${v === 'hecho' ? 'hecho' : v === 'minima' ? 'minima' : ''}"></span><span class="chico muted">${d}</span></span>`; }).join('');
+  const m = app.local.medManual && app.local.medManual.fecha === hoyIso() ? app.local.medManual : { fecha: hoyIso(), minutos: 15, cuando: 'hoy' };
+  const hoyLocal = (app.local.hechos || []).filter(h => h.ambito === 'Meditación' && h.fecha === hoyIso() && h.manual).reduce((s, h) => s + (h.minutos || 0), 0);
   raiz.innerHTML = `
     <span class="etiqueta" style="margin-top:24px">Meditación</span>
     <p class="serif-it muted" style="font-size:20px;margin-top:40px;text-align:center">Llega sola desde Salud.</p>
     <div class="fila" style="justify-content:space-between;margin-top:40px">${puntos}</div>
-    <p class="chico muted" style="text-align:center;margin-top:24px">La ilustración con una flor por día llega en la v0.2.</p>`;
+    <section class="tarjeta" style="margin-top:32px">
+      <span class="etiqueta">Sin el teléfono · registrar a mano</span>
+      <div class="chips" style="margin-top:6px">${[5, 10, 15, 20, 30, 45].map(n => `<button type="button" class="chip ${m.minutos === n ? 'si' : ''}" data-min="${n}">${n} min</button>`).join('')}</div>
+      <label>Otro<input type="text" inputmode="numeric" id="med-min" value="${[5, 10, 15, 20, 30, 45].includes(m.minutos) ? '' : esc(m.minutos)}" placeholder="minutos"></label>
+      <div class="segmento"><button type="button" data-cuando="hoy" class="${m.cuando === 'hoy' ? 'si' : ''}">Hoy</button><button type="button" data-cuando="ayer" class="${m.cuando === 'ayer' ? 'si' : ''}">Ayer</button></div>
+      <button class="boton" type="button" id="med-guardar">Guardar ${m.minutos} min</button>
+      ${hoyLocal ? `<p class="chico muted">Hoy registraste a mano ${hoyLocal} min.</p>` : ''}
+    </section>
+    <p class="chico muted" style="text-align:center;margin-top:24px">La ilustración con una flor por día llega en la v0.2.</p>
+    <p class="estado-red" id="estado-red"></p>`;
+  const g = () => { app.local.medManual = m; guardarLocal(); };
+  raiz.querySelectorAll('[data-min]').forEach(b => b.onclick = () => { m.minutos = +b.dataset.min; g(); render(); });
+  raiz.querySelectorAll('[data-cuando]').forEach(b => b.onclick = () => { m.cuando = b.dataset.cuando; g(); render(); });
+  const otro = $('#med-min');
+  otro.oninput = () => { const n = parseInt(otro.value, 10); if (n > 0 && n < 300) { m.minutos = n; g(); $('#med-guardar').textContent = 'Guardar ' + n + ' min'; } };
+  $('#med-guardar').onclick = () => {
+    if (!(m.minutos > 0)) return;
+    const fecha = m.cuando === 'ayer' ? ayerIso() : hoyIso();
+    // La hora distingue dos registros manuales iguales del mismo día (el script no duplica misma fecha, hora y minutos).
+    encolar({ tipo: 'meditacion', fecha, minutos: m.minutos, hora: horaAhora(), fuente: 'Manual' });
+    app.local.medManual = null; guardarLocal();
+    avisoBreve('Meditación guardada · ' + m.minutos + ' min');
+    render();
+  };
 }
 
 function pantallaNutricion(raiz) {
   raiz.innerHTML = `
     <h1 style="margin-top:12px">Nutrición</h1>
-    <section class="tarjeta"><p>Los contadores y los 8 chequeos llegan en la v0.2.</p><p class="muted">Mientras tanto, cuéntame en el chat lo que comiste y lo anoto en la planilla.</p></section>`;
+    <section class="tarjeta"><p>Los contadores y los 8 chequeos llegan en la v0.2.</p><p class="muted">Mientras tanto, cuéntame en el chat lo que comiste y lo anoto en la planilla.</p></section>
+    <span class="etiqueta">Mi plan</span>
+    ${listaEnlaces(['alimentacion'])}`;
 }
 
 // ------------------------------------------------------------ arranque
 
 async function arrancar() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // v0.1.2: el timer de movilidad de hoy pasa al registro por fecha (movDias)
+  const viejo = app.local.movilidad;
+  if (viejo && viejo.fecha) {
+    app.local.movDias = app.local.movDias || {};
+    if (!app.local.movDias[viejo.fecha]) app.local.movDias[viejo.fecha] = { seg: viejo.segundos || 0, corriendo: viejo.corriendo || null, post: false, completa: !!viejo.completa, zona: '' };
+    delete app.local.movilidad;
+    guardarLocal();
+  }
   try {
     const r = await fetch('data/rutina.json', { cache: 'no-cache' });
     app.rutina = await r.json();

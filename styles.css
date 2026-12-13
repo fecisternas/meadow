@@ -145,3 +145,21 @@ label { font-size: 14px; color: var(--suave); display: flex; flex-direction: col
 .recos { display: flex; flex-direction: column; gap: 8px; }
 .recos div { display: flex; gap: 8px; font-size: 15px; }
 .recos b { font-weight: 600; flex: 0 0 auto; }
+
+/* v0.2.0 · Nutrición */
+.proteina { border: none; text-align: left; width: 100%; color: inherit; }
+.proteina .cifra { font-family: var(--serif); font-size: 30px; line-height: 1; }
+.contador { display: flex; align-items: center; gap: 8px; min-height: 60px; border-top: 1px solid var(--linea); }
+.contador:first-of-type { border-top: none; }
+.contador .nombre { flex: 1; min-width: 0; background: none; border: none; padding: 6px 0; text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.contador .valor { width: 32px; text-align: center; font-size: 22px; font-family: var(--serif); }
+.contador .redondo { width: 48px; }
+.contador.cumplido .nombre > span:first-child::after { content: ' ✓'; color: var(--verde); }
+.chequeos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.chequeo { position: relative; }
+.chequeo .marca-chequeo { width: 100%; min-height: 64px; border-radius: 14px; border: 1px solid #C9C1AC; background: transparent; display: flex; align-items: center; gap: 8px; padding: 8px 30px 8px 10px; text-align: left; font-size: 14px; line-height: 1.2; }
+.chequeo .caja { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 11px; border: 1.5px solid #B9B19C; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+.chequeo.si .marca-chequeo { background: var(--verde-claro); border-color: var(--verde); }
+.chequeo.si .caja { background: var(--verde); border-color: var(--verde); color: #F5F1E6; }
+.chequeo .info { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 13px; border: 1px solid #C9C1AC; background: var(--tarjeta); color: var(--suave); font-family: var(--serif); font-style: italic; font-size: 14px; padding: 0; }
+.proteina .barra { display: block; width: 100%; flex: none; }

@@ -1,6 +1,6 @@
 // Meadow · service worker
 // Primero la red (para ver siempre la última versión); si no hay conexión, la copia guardada.
-const CACHE = 'meadow-v0.1.2';
+const CACHE = 'meadow-v0.2.0';
 const BASE = ['./', 'index.html', 'styles.css', 'app.js', 'data/rutina.json', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {

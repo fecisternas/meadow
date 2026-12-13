@@ -1,10 +1,10 @@
-/* Meadow · v0.1.2 · Jardín + Entreno
+/* Meadow · v0.2.0 · Jardín + Entreno + Nutrición
  * App web sin dependencias. Lee y escribe en la planilla a través del Apps Script.
  * La dirección del Apps Script y la clave viven solo en este teléfono (localStorage).
  */
 'use strict';
 
-const VERSION = '0.1.2';
+const VERSION = '0.2.0';
 const INICIO_PLAN_POR_DEFECTO = '2026-11-30';
 const DIAS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const DIAS_CORTOS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -22,7 +22,7 @@ const NUTRI_DIA = {
   fuerza: 'Proteína: 25-40 g a 2-3 h de la sesión',
   larga: 'Carbohidrato 1-3 h antes · cereales hasta 6',
   intervalos: 'Carbohidrato 1-3 h antes · cereales hasta 6',
-  domingo: 'Hoy toca B12',
+  domingo: 'Legumbres con pimentón, cítricos o kiwi',
   otro: 'Legumbres con pimentón, cítricos o kiwi',
 };
 
@@ -131,7 +131,7 @@ async function cargarEstado() {
     guardado.escribir('estado', datos);
     guardado.escribir('estadoHora', app.estadoHora);
     app.red = 'ok';
-    if (['', 'entreno'].includes(rutaActual()) && document.getElementById('hoja').hidden) render(); else pintarRed();
+    if (['', 'entreno', 'nutricion'].includes(rutaActual()) && document.getElementById('hoja').hidden) render(); else pintarRed();
   } catch (e) {
     app.red = 'error';
     pintarRed();
@@ -168,6 +168,9 @@ function marcarLocal(item) {
     const total = previos + (item.minutos || 0);
     app.local.hechos.push({ fecha: f, ambito: 'Meditación', version: total >= completa ? 'Completa' : total >= minima ? 'Mínima' : 'Parcial', detalle: 'Manual', minutos: item.minutos, manual: true, id: item.id, creado: Date.now() });
   }
+  if (item.tipo === 'comida' && !app.local.hechos.some(h => h.ambito === 'Alimentación' && h.fecha === f)) {
+    app.local.hechos.push({ fecha: f, ambito: 'Alimentación', version: 'Completa', detalle: 'Registro', minutos: 0, id: item.id, creado: Date.now() });
+  }
   if (item.tipo === 'deshacer') app.local.hechos = app.local.hechos.filter(h => h.id !== item.objetivo);
   guardarLocal();
 }
@@ -201,7 +204,7 @@ async function enviarCola() {
   }
   enviando = false;
   if (alguno) {
-    if (!app.local.sesion && document.getElementById('hoja').hidden && !document.querySelector('.descanso')) avisoBreve('✓ Guardado en la planilla');
+    if (!app.local.sesion && rutaActual() !== 'nutricion' && document.getElementById('hoja').hidden && !document.querySelector('.descanso')) avisoBreve('✓ Guardado en la planilla');
     cargarEstado();
   }
   pintarRed();
@@ -1579,12 +1582,162 @@ function pantallaMeditacion(raiz) {
   };
 }
 
+// ---------- Nutrición (v0.2.0)
+// Las claves coinciden con el Apps Script (GRUPOS_COMIDA y CHEQUEOS_COMIDA). La columna
+// "comidas_proteina" de la planilla pasó a guardar la proteína estimada del día, en gramos.
+const PROTEINA_META = 130; // g al día (1,6 g/kg con 80 kg; el plan dice 130-145)
+const GRUPOS = [
+  { k: 'legumbres', nombre: 'Legumbres, soya y seitán', corto: 'Legumbres y soya', meta: [4, 4], prot: 20,
+    eq: 'Porción grande: 1¼ taza de legumbres cocidas, 150 g de tofu, 100 g de tempeh o seitán, o 40 g de soya texturizada en seco.' },
+  { k: 'cereales', nombre: 'Cereales y tubérculos', corto: 'Cereales y tubérculos', meta: [4, 6], prot: 4,
+    eq: '1 rebanada de pan integral, ½ taza de arroz, quinoa o fideos cocidos, ½ taza de avena en seco, 1 papa mediana o ½ choclo.' },
+  { k: 'verduras', nombre: 'Verduras', corto: 'Verduras', meta: [3, 3], mas: true, prot: 2,
+    eq: '1 taza cruda o ½ taza cocida (una ensalada de plato chico).' },
+  { k: 'frutas', nombre: 'Frutas', corto: 'Frutas', meta: [2, 3], prot: 1,
+    eq: '1 fruta mediana o 1 taza de fruta picada.' },
+  { k: 'frutos_secos', nombre: 'Frutos secos y semillas', corto: 'Frutos secos y semillas', meta: [2, 3], prot: 6,
+    eq: '30 g (un puñado), 2 cucharadas de mantequilla de maní o tahini, o 2 cucharadas de semillas.' },
+  { k: 'grasas', nombre: 'Grasas añadidas', corto: 'Grasas añadidas', meta: [1, 2], prot: 0,
+    eq: '1 cucharada de aceite de oliva o canola, o ⅓ de palta.' },
+];
+const CHEQUEOS = [
+  { k: 'tofu_calcio', nombre: 'Tofu con calcio', ej: 'Tofu cuajado con sulfato de calcio (E516), ~150 g. Si no hay: 2 o 3 del plan B (kale cocido, chía, soya en grano, porotos blancos, tahini, higos secos, almendras).' },
+  { k: 'linaza_nueces', nombre: 'Linaza, chía o nueces', ej: 'Omega-3: 2 cucharadas de linaza molida cruda, 6 nueces, 1 cucharada de chía o 1 cucharadita de aceite de linaza.' },
+  { k: 'vit_c_legumbres', nombre: 'Vitamina C con legumbres', ej: 'Hierro: pimentón rojo, cítricos, kiwi, piña o tomate crudos en la misma comida que las legumbres. Té y café lejos de las comidas.' },
+  { k: 'vitamina_d', nombre: 'Vitamina D', ej: 'Suplemento diario (1.000-2.000 UI de mantención, según examen y médico).' },
+  { k: 'b12', nombre: 'B12', ej: 'Suplemento diario de cianocobalamina (25-100 µg al día).' },
+  { k: 'ajo_cebolla', nombre: 'Ajo y cebolla', ej: 'Ajo, cebolla, cebollín, puerro, chalota. Ayudan a absorber hierro y zinc de cereales y legumbres. Meta: 5 de 7 días.' },
+  { k: 'cruciferas', nombre: 'Crucíferas', ej: 'Brócoli, repollo, coliflor, kale, bok choy, repollitos de Bruselas, rúcula. Espinaca y acelga no cuentan. Meta: 5 de 7 días.' },
+  { k: 'zinc', nombre: 'Zinc', ej: 'Fermentado, germinado, pepitas o masa madre: tempeh, miso, lentejas germinadas, pepitas de zapallo, pan de masa madre. Meta: 5 de 7 días.' },
+];
+
+function comidaVacia(fecha) {
+  const grupos = {}, chequeos = {};
+  GRUPOS.forEach(g => grupos[g.k] = 0);
+  CHEQUEOS.forEach(c => chequeos[c.k] = false);
+  return { fecha, grupos, chequeos, notas: '', tocado: false };
+}
+
+/** La comida de hoy: lo local manda; si no hay, parte desde lo que la planilla tiene de hoy. */
+function comidaDeHoy() {
+  const hoy = hoyIso();
+  // Lo local manda solo si ya se tocó hoy; si no, se arma de nuevo con el estado más reciente.
+  if (app.local.comida && app.local.comida.fecha === hoy && app.local.comida.tocado) return app.local.comida;
+  const c = comidaVacia(hoy);
+  const e = app.estado;
+  if (e && e.hoy === hoy && e.comidaHoy) {
+    GRUPOS.forEach(g => c.grupos[g.k] = Number((e.comidaHoy.grupos || {})[g.k]) || 0);
+    CHEQUEOS.forEach(k => c.chequeos[k.k] = !!(e.comidaHoy.chequeos || {})[k.k]);
+    c.notas = e.comidaHoy.notas || '';
+    c.tocado = GRUPOS.some(g => c.grupos[g.k] > 0) || CHEQUEOS.some(k => c.chequeos[k.k]);
+  }
+  return c;
+}
+
+function proteinaEstimada(c) { return GRUPOS.reduce((s, g) => s + (c.grupos[g.k] || 0) * g.prot, 0); }
+
+function metaGrupo(g, plan) {
+  const alta = plan && (plan.carrera === 'Larga' || plan.carrera === 'Intervalos');
+  if (g.k === 'cereales') return alta ? [6, 6] : [4, 6];
+  return g.meta;
+}
+
+let envioComidaTimer = null;
+/** Cada toque guarda el día completo (reemplaza la fila de hoy). Se agrupan los toques seguidos. */
+function guardarComida(c) {
+  c.tocado = true;
+  app.local.comida = c;
+  guardarLocal();
+  clearTimeout(envioComidaTimer);
+  envioComidaTimer = setTimeout(() => {
+    const grupos = Object.assign({}, c.grupos, { comidas_proteina: proteinaEstimada(c) });
+    // Un solo envío pendiente de comida por día: el nuevo reemplaza al anterior en la cola.
+    app.cola = app.cola.filter(x => !(x.item.tipo === 'comida' && x.item.fecha === c.fecha));
+    encolar({ tipo: 'comida', fecha: c.fecha, grupos, chequeos: Object.assign({}, c.chequeos), notas: c.notas || '' });
+  }, 1200);
+}
+
+function hojaProteina() {
+  const c = comidaDeHoy();
+  const filas = GRUPOS.map(g => `<div><span>${esc(g.nombre)}</span><span class="muted">${g.prot ? '~' + g.prot + ' g' : '—'}${c.grupos[g.k] ? ' · hoy ' + c.grupos[g.k] * g.prot + ' g' : ''}</span></div>`).join('');
+  abrirHoja(`<span class="etiqueta">Proteína por porción</span><h2>≈ ${proteinaEstimada(c)} de ${PROTEINA_META} g hoy</h2>
+    <div class="lista-linea">${filas}</div>
+    <p class="chico muted">Es una estimación a partir de tus porciones (±15 %). Meta: 130-145 g al día, en 3-4 comidas de 25-40 g. Si quedas corto, 100 g de tofu o tempeh en la cena resuelve.</p>
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
+function hojaInfo(titulo, texto) {
+  abrirHoja(`<span class="etiqueta">${esc(titulo)}</span><p>${esc(texto)}</p>
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
+function hojaPlanNutricion() {
+  const porciones = GRUPOS.map(g => `<div style="flex-direction:column;align-items:flex-start;gap:2px;padding:8px 0"><span>${esc(g.nombre)} · <span class="muted">${rango(g.meta)}${g.mas ? '+' : ''} al día · ${g.prot ? '~' + g.prot + ' g de proteína' : 'sin proteína'}</span></span><span class="chico muted">${esc(g.eq)}</span></div>`).join('');
+  const chequeos = CHEQUEOS.map(k => `<div style="flex-direction:column;align-items:flex-start;gap:2px;padding:8px 0"><span>${esc(k.nombre)}</span><span class="chico muted">${esc(k.ej)}</span></div>`).join('');
+  abrirHoja(`<span class="etiqueta">Mi plan</span><h2>Alimentación</h2>
+    <p class="chico muted">Proteína: 130-145 g al día. Cereales hasta 6 en días de carrera larga o intervalos. En días de fuerza, una comida con 25-40 g de proteína a 2-3 h de la sesión.</p>
+    <span class="etiqueta">Porciones</span><div class="lista-linea">${porciones}</div>
+    <span class="etiqueta">Chequeos diarios</span><div class="lista-linea">${chequeos}</div>
+    <p class="chico muted">Sal yodada en la cocina. Exámenes una vez al año: hemograma, ferritina, B12, vitamina D y TSH.</p>
+    ${listaEnlaces(['alimentacion'])}
+    <button class="boton claro" type="button" onclick="cerrarHoja()">Cerrar</button>`);
+}
+
 function pantallaNutricion(raiz) {
+  const hoy = new Date();
+  const plan = planDelDia(hoy);
+  const c = comidaDeHoy();
+  const lunes = app.estado ? desdeIso(app.estado.lunes) : lunesDe(hoy);
+  let dias = 0;
+  const puntos = DIAS_CORTOS.map((d, i) => {
+    const f = new Date(lunes); f.setDate(f.getDate() + i);
+    const iso = isoLocal(f);
+    let v = estadoDia('Alimentación', iso);
+    if (iso === hoyIso() && c.tocado) v = 'hecho';
+    if (v === 'hecho' || v === 'minima') dias++;
+    return `<span style="display:flex;flex-direction:column;align-items:center;gap:4px"><span class="punto ${v === 'hecho' ? 'hecho' : v === 'minima' ? 'minima' : ''} ${iso === hoyIso() ? 'hoy' : ''}"></span><span class="chico muted">${d}</span></span>`;
+  }).join('');
+  const aviso = app.estado && app.estado.avisoFamilias ? String(app.estado.avisoFamilias) : '';
+  const prot = proteinaEstimada(c);
+  const pct = Math.min(100, Math.round(prot / PROTEINA_META * 100));
+  const contadores = GRUPOS.map(g => {
+    const n = c.grupos[g.k] || 0, m = metaGrupo(g, plan);
+    const quedan = m[0] - n;
+    const txt = n + ' de ' + rango(m) + (g.mas ? '+' : '') + (quedan > 0 ? ' · quedan ' + quedan : ' · listo');
+    return `<div class="contador ${quedan <= 0 ? 'cumplido' : ''}">
+      <button type="button" class="nombre" data-eq="${g.k}"><span>${esc(g.corto)}</span><span class="chico muted">${txt}</span></button>
+      <button type="button" class="redondo" data-menos="${g.k}" aria-label="Quitar una porción de ${esc(g.nombre)}">−</button>
+      <span class="valor">${n}</span>
+      <button type="button" class="redondo" data-mas="${g.k}" aria-label="Sumar una porción de ${esc(g.nombre)}">+</button>
+    </div>`;
+  }).join('');
+  const chequeos = CHEQUEOS.map(k => `<div class="chequeo ${c.chequeos[k.k] ? 'si' : ''}">
+      <button type="button" class="marca-chequeo" data-chk="${k.k}" aria-pressed="${c.chequeos[k.k]}"><span class="caja">${c.chequeos[k.k] ? '✓' : ''}</span><span>${esc(k.nombre)}</span></button>
+      <button type="button" class="info" data-ej="${k.k}" aria-label="Ejemplos de ${esc(k.nombre)}">i</button>
+    </div>`).join('');
+
   raiz.innerHTML = `
-    <h1 style="margin-top:12px">Nutrición</h1>
-    <section class="tarjeta"><p>Los contadores y los 8 chequeos llegan en la v0.2.</p><p class="muted">Mientras tanto, cuéntame en el chat lo que comiste y lo anoto en la planilla.</p></section>
-    <span class="etiqueta">Mi plan</span>
-    ${listaEnlaces(['alimentacion'])}`;
+    <div class="fila entre" style="margin-top:12px"><h1>Nutrición</h1><span class="muted">${dias}/7</span></div>
+    <div class="fila" style="justify-content:space-between">${puntos}</div>
+    ${aviso ? `<p class="aviso-nivel">${esc(aviso)}</p>` : ''}
+    ${plan.nutri ? `<p class="serif-it muted">${esc(plan.nutri)}</p>` : ''}
+    <button type="button" class="tarjeta proteina" id="n-prot">
+      <span class="fila entre"><span class="etiqueta">Proteína estimada</span><span class="chico muted">ver tabla ›</span></span>
+      <span class="fila"><span class="cifra">≈ ${prot}</span><span class="muted">de ${PROTEINA_META} g</span></span>
+      <span class="barra"><span style="width:${pct}%"></span></span>
+    </button>
+    <section class="tarjeta"><span class="etiqueta">Porciones de hoy</span>${contadores}</section>
+    <section class="tarjeta"><span class="etiqueta">Chequeos de hoy</span><div class="chequeos">${chequeos}</div></section>
+    <button class="boton claro" type="button" id="n-plan">Mi plan</button>
+    <p class="estado-red" id="estado-red"></p>`;
+
+  $('#n-prot').onclick = hojaProteina;
+  $('#n-plan').onclick = hojaPlanNutricion;
+  raiz.querySelectorAll('[data-mas]').forEach(b => b.onclick = () => { c.grupos[b.dataset.mas] = Math.min(20, (c.grupos[b.dataset.mas] || 0) + 1); guardarComida(c); render(); });
+  raiz.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => { const k = b.dataset.menos; if (!c.grupos[k]) return; c.grupos[k]--; guardarComida(c); render(); });
+  raiz.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => { const k = b.dataset.chk; c.chequeos[k] = !c.chequeos[k]; guardarComida(c); render(); });
+  raiz.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { const g = GRUPOS.find(x => x.k === b.dataset.eq); hojaInfo(g.nombre + ' · 1 porción ≈ ' + g.prot + ' g de proteína', g.eq); });
+  raiz.querySelectorAll('[data-ej]').forEach(b => b.onclick = () => { const k = CHEQUEOS.find(x => x.k === b.dataset.ej); hojaInfo(k.nombre, k.ej); });
 }
 
 // ------------------------------------------------------------ arranque
